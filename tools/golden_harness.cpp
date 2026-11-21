@@ -14,13 +14,14 @@
 //                            "items": [{"name": "Bananas", "amount": 4.35, "category": "groceries"}]}}]}
 // A top-level "scanner_notes" string plays the user's scanner notes (users.scanner_notes);
 // --no-notes leaves them out, to measure what they change.
-// An item may also carry "informational": true (payslip gross/tax/super lines) and "quantity"
-// (null: the line prints none). Scanned items are paired with labelled ones by amount; each pair's
-// category, and quantity where labelled, is scored, and the share of labelled items found is
-// reported. Item categories must be on the default category lists (checked first). An item's
-// category is not scored with "category_unscored": true (a choice only the user can make, such as
-// what a reimbursement paid back), and with "category_same_as": "<another item's name>" it is
-// scored on matching the category the scan gave that item (an adjustment such as shipping).
+// An item may also carry "quantity" (null: the line prints none) and, for an adjustment such as a
+// surcharge or a deal, "applies_to": the names of the items in the same case that it applies to.
+// Scanned items are paired with labelled ones by amount; each pair's category, and quantity and
+// applies_to where labelled, is scored, and the share of labelled items found is reported. A
+// scanned item that applies to others without such a label is reported but not scored. Item
+// categories must be on the default category lists, and applies_to names on the case's items
+// (checked first). An item's category is not scored with "category_unscored": true (a choice only
+// the user can make, such as what a reimbursement paid back).
 //
 // Writes results-<UTC time>.json next to golden.json: each case's scanned values in the same
 // `expected` shape (so it doubles as a draft to correct into labels) plus the raw reply.
@@ -39,6 +40,7 @@
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <set>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -108,8 +110,13 @@ nlohmann::json asExpected(const ScanResult &result) {
     if (item.quantity) {
       line["quantity"] = *item.quantity;
     }
-    if (item.informational) {
-      line["informational"] = true;
+    if (!item.appliesTo.empty()) {
+      nlohmann::json targets = nlohmann::json::array();
+      for (int position : item.appliesTo) {
+        const auto t = static_cast<size_t>(position - 1);
+        targets.push_back(t < result.items.size() ? orNull(result.items[t].name) : nlohmann::json(position));
+      }
+      line["applies_to"] = std::move(targets);
     }
     items.push_back(std::move(line));
   }
@@ -123,22 +130,20 @@ nlohmann::json asExpected(const ScanResult &result) {
   };
 }
 
-// A typo in a label (e.g. "dining" for "dining/takeaway", or a category_same_as naming no item)
-// would silently count as a model error.
+// A typo in a label (e.g. "dining" for "dining/takeaway", or an applies_to naming no item) would
+// silently count as a model error.
 std::vector<std::string> labelProblems(const nlohmann::json &golden, const ScanContext &context) {
   std::vector<std::string> problems;
   for (const auto &testCase : golden.at("cases")) {
     const auto expected = testCase.value("expected", nlohmann::json::object());
     const auto items = expected.value("items", nlohmann::json::array());
     for (const auto &item : items) {
-      if (item.contains("category_same_as")) {
-        const auto target = item["category_same_as"];
-        const bool named = std::any_of(items.begin(), items.end(),
-                                       [&](const nlohmann::json &other) {
-                                         return target.is_string() && other.value("name", "") == target.get<std::string>();
-                                       });
+      for (const auto &target : item.value("applies_to", nlohmann::json::array())) {
+        const bool named = target.is_string() && std::any_of(items.begin(), items.end(), [&](const auto &other) {
+                             return other.value("name", "") == target.get<std::string>();
+                           });
         if (!named) {
-          problems.push_back(testCase.value("id", "?") + ": category_same_as names no item: " + target.dump());
+          problems.push_back(testCase.value("id", "?") + ": applies_to names no item: " + target.dump());
         }
       }
       const auto category = item.value("category", nlohmann::json(nullptr));
@@ -291,11 +296,7 @@ int main(int argc, char **argv) {
       // categories are scored on the pairs (spec: measured on the items actually created).
       std::vector<bool> used(result ? result->items.size() : 0, false);
       std::vector<std::optional<size_t>> matches; // labelled item -> its scanned pair
-      std::map<std::string, size_t> labelIndex;   // labelled item name -> index, for category_same_as
       for (const auto &want : expected["items"]) {
-        if (want.contains("name") && want["name"].is_string()) {
-          labelIndex.emplace(want["name"].get<std::string>(), matches.size());
-        }
         const auto cents = std::llround(want.at("amount").get<double>() * 100);
         const auto wantName = squash(want.value("name", nlohmann::json("")).is_string()
                                          ? want["name"].get<std::string>()
@@ -338,21 +339,37 @@ int main(int argc, char **argv) {
                              (got ? nlohmann::json(*got).dump() : "null"));
           }
         }
-        if (want.value("informational", false) || want.value("category_unscored", false)) {
+        // The labelled names of the scanned item's targets ("?" for a target with no labelled pair),
+        // against the labelled applies_to.
+        std::set<std::string> gotTargets;
+        for (int position : result->items[*match].appliesTo) {
+          std::string name = "?";
+          for (size_t t = 0; t < matches.size(); ++t) {
+            if (matches[t] && *matches[t] == static_cast<size_t>(position - 1)) {
+              name = expected["items"][t].value("name", "?");
+            }
+          }
+          gotTargets.insert(name);
+        }
+        const auto gotTargetsText = nlohmann::json(gotTargets).dump();
+        if (want.contains("applies_to")) {
+          const auto wantTargets = want["applies_to"].get<std::set<std::string>>();
+          auto &tally = tallies[group]["item_targets"];
+          ++tally.total;
+          if (gotTargets == wantTargets) {
+            ++tally.correct;
+          } else {
+            misses.push_back("item " + label + " applies_to expected " + want["applies_to"].dump() + " got " +
+                             gotTargetsText);
+          }
+        } else if (!gotTargets.empty()) {
+          misses.push_back("item " + label + " applies to " + gotTargetsText + " (unlabelled)");
+        }
+        if (want.value("category_unscored", false)) {
           continue;
         }
         const auto &got = result->items[*match].category;
-        auto wantCategory = want.value("category", nlohmann::json(nullptr));
-        if (want.contains("category_same_as")) {
-          // An adjustment (shipping, a multi-buy discount) is scored on following its item's category,
-          // whatever that category is.
-          const auto &target = matches[labelIndex.at(want["category_same_as"].get<std::string>())];
-          if (!target) {
-            continue; // its item wasn't found, which is already counted
-          }
-          const auto &targetCategory = result->items[*target].category;
-          wantCategory = targetCategory ? nlohmann::json(*targetCategory) : nlohmann::json(nullptr);
-        }
+        const auto wantCategory = want.value("category", nlohmann::json(nullptr));
         const bool ok = wantCategory.is_null() ? !got : got == wantCategory.get<std::string>();
         auto &tally = tallies[group]["item_category"];
         ++tally.total;

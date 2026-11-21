@@ -52,7 +52,6 @@ nlohmann::json toJson(const ReceiptSummary &r) {
       {"note", nullable(r.note)},
       {"source", r.source},
       {"payment_method_id", nullable(r.paymentMethodId)},
-      {"offsets_receipt_id", nullable(r.offsetsReceiptId)},
       {"fx_rate_to_aud", nullable(r.fxRateToAud)},
       {"aud_equivalent_cents", nullable(r.audEquivalentCents)},
       {"proposed_at", nullable(r.proposedAt)},

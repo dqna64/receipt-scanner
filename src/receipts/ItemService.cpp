@@ -2,6 +2,7 @@
 
 #include "receipts/RowValues.h"
 
+#include <algorithm>
 #include <map>
 
 namespace receipt_scanner::receipts {
@@ -11,9 +12,9 @@ namespace {
 using namespace row_values;
 
 constexpr const char *kItemColumns =
-    "id, receipt_id, name, quantity::float8 AS quantity, unit_price_cents, amount_cents, category_id, informational";
+    "id, receipt_id, name, quantity::float8 AS quantity, unit_price_cents, amount_cents, category_id";
 
-// A row selected with kItemColumns -> Item, tags not yet filled in.
+// A row selected with kItemColumns -> Item, tags and targets not yet filled in.
 Item rowToItem(const drogon::orm::Row &row) {
   return Item{
       row["id"].as<int64_t>(),
@@ -23,15 +24,15 @@ Item rowToItem(const drogon::orm::Row &row) {
       optInt(row, "unit_price_cents"),
       row["amount_cents"].as<int64_t>(),
       optInt(row, "category_id"),
-      row["informational"].as<bool>(),
+      {},
       {},
   };
 }
 
 // The editable fields of a stored item, as the starting point for applyItemPatch.
 ItemInput itemToInput(const Item &item) {
-  return ItemInput{item.name,       item.quantity,      item.unitPriceCents, item.amountCents,
-                   item.categoryId, item.informational, item.tagIds};
+  return ItemInput{item.name,       item.quantity, item.unitPriceCents, item.amountCents,
+                   item.categoryId, item.tagIds,   item.targetItemIds};
 }
 
 // The kind of receipt `receiptId`, which is also the ownership check for every item route:
@@ -58,12 +59,30 @@ drogon::Task<std::vector<int64_t>> tagIdsFor(drogon::orm::DbClientPtr db, int64_
   co_return ids;
 }
 
-// Reads an item back with its tags -- the response body of create/update.
+// The item's target item ids, ascending.
+drogon::Task<std::vector<int64_t>> targetIdsFor(drogon::orm::DbClientPtr db, int64_t itemId) {
+  auto result = co_await db->execSqlCoro(
+      "SELECT target_item_id FROM item_attributions WHERE item_id = $1 ORDER BY target_item_id", itemId);
+  std::vector<int64_t> ids;
+  for (const auto &row : result) {
+    ids.push_back(row["target_item_id"].as<int64_t>());
+  }
+  co_return ids;
+}
+
+// Reads an item back with its tags and targets -- the response body of create/update.
 drogon::Task<Item> fetchItem(drogon::orm::DbClientPtr db, int64_t itemId) {
   auto result = co_await db->execSqlCoro(std::string("SELECT ") + kItemColumns + " FROM items WHERE id = $1", itemId);
   auto item = rowToItem(result[0]);
   item.tagIds = co_await tagIdsFor(db, itemId);
+  item.targetItemIds = co_await targetIdsFor(db, itemId);
   co_return item;
+}
+
+// True if some item is attributed to itemId.
+drogon::Task<bool> isTarget(drogon::orm::DbClientPtr db, int64_t itemId) {
+  auto result = co_await db->execSqlCoro("SELECT 1 FROM item_attributions WHERE target_item_id = $1 LIMIT 1", itemId);
+  co_return !result.empty();
 }
 
 // Replaces the item's whole tag set with tagIds, each of which must be userId's own tag.
@@ -80,6 +99,50 @@ drogon::Task<> replaceTags(const std::shared_ptr<drogon::orm::Transaction> &tran
 }
 
 } // namespace
+
+drogon::Task<> ItemService::replaceTargets(const std::shared_ptr<drogon::orm::Transaction> &transaction,
+                                           int64_t userId, int64_t receiptId, int64_t itemId,
+                                           const std::vector<int64_t> &targetIds) {
+  if (std::find(targetIds.begin(), targetIds.end(), itemId) != targetIds.end()) {
+    throw ValidationError("an item can't be attributed to itself");
+  }
+
+  auto lockOrder = targetIds;
+  lockOrder.push_back(itemId);
+  std::sort(lockOrder.begin(), lockOrder.end());
+  for (auto id : lockOrder) {
+    auto row = co_await transaction->execSqlCoro(
+        "SELECT i.receipt_id, i.amount_cents, r.reviewed_at IS NOT NULL AS reviewed FROM items i "
+        "JOIN receipts r ON r.id = i.receipt_id WHERE i.id = $1 AND i.user_id = $2 FOR UPDATE OF i",
+        id, userId);
+    if (row.empty()) {
+      throw ValidationError("target_item_ids contains an item that does not exist");
+    }
+    if (id == itemId) {
+      continue;
+    }
+    if (row[0]["receipt_id"].as<int64_t>() != receiptId && !row[0]["reviewed"].as<bool>()) {
+      throw ValidationError("target_item_ids contains an item on a receipt that hasn't been reviewed yet");
+    }
+    if (row[0]["amount_cents"].as<int64_t>() <= 0) {
+      throw ValidationError("target_item_ids contains an item whose amount isn't positive");
+    }
+    if (!(co_await targetIdsFor(transaction, id)).empty()) {
+      throw ValidationError("target_item_ids contains an item that has targets of its own");
+    }
+  }
+  // Checked under the lock: an edit that targets this item has to lock it too, so it can't interleave.
+  if (!targetIds.empty() && co_await isTarget(transaction, itemId)) {
+    throw ValidationError("this item is a target of another item, so it can't have targets of its own");
+  }
+
+  co_await transaction->execSqlCoro("DELETE FROM item_attributions WHERE item_id = $1", itemId);
+  for (auto targetId : targetIds) {
+    co_await transaction->execSqlCoro(
+        "INSERT INTO item_attributions (user_id, item_id, target_item_id) VALUES ($1, $2, $3)", userId, itemId,
+        targetId);
+  }
+}
 
 drogon::Task<> ItemService::requireCategoryFitsKind(const std::shared_ptr<drogon::orm::Transaction> &transaction,
                                                     int64_t userId, int64_t categoryId, const std::string &kind) {
@@ -104,11 +167,14 @@ drogon::Task<int64_t> ItemService::insert(const std::shared_ptr<drogon::orm::Tra
   // quantity is NUMERIC; the explicit ::float8 matches the 8-byte double Drogon binds (same
   // param-size trap as the LIMIT/OFFSET casts in ReceiptService::listReceipts).
   auto result = co_await transaction->execSqlCoro(
-      "INSERT INTO items (receipt_id, name, quantity, unit_price_cents, amount_cents, category_id, informational) "
-      "VALUES ($1, $2, $3::float8, $4, $5, $6, $7) RETURNING id",
-      receiptId, item.name, item.quantity, item.unitPriceCents, item.amountCents, item.categoryId, item.informational);
+      "INSERT INTO items (receipt_id, user_id, name, quantity, unit_price_cents, amount_cents, category_id) "
+      "VALUES ($1, $2, $3, $4::float8, $5, $6, $7) RETURNING id",
+      receiptId, userId, item.name, item.quantity, item.unitPriceCents, item.amountCents, item.categoryId);
   auto itemId = result[0]["id"].as<int64_t>();
   co_await replaceTags(transaction, userId, itemId, item.tagIds);
+  if (!item.targetItemIds.empty()) {
+    co_await replaceTargets(transaction, userId, receiptId, itemId, item.targetItemIds);
+  }
   co_return itemId;
 }
 
@@ -125,12 +191,21 @@ drogon::Task<std::vector<Item>> ItemService::list(int64_t userId, int64_t receip
   for (const auto &row : tagRows) {
     tagsByItem[row["item_id"].as<int64_t>()].push_back(row["tag_id"].as<int64_t>());
   }
+  auto targetRows = co_await db_->execSqlCoro(
+      "SELECT a.item_id, a.target_item_id FROM item_attributions a JOIN items i ON i.id = a.item_id "
+      "WHERE i.receipt_id = $1 ORDER BY a.target_item_id",
+      receiptId);
+  std::map<int64_t, std::vector<int64_t>> targetsByItem;
+  for (const auto &row : targetRows) {
+    targetsByItem[row["item_id"].as<int64_t>()].push_back(row["target_item_id"].as<int64_t>());
+  }
 
   std::vector<Item> items;
   items.reserve(rows.size());
   for (const auto &row : rows) {
     auto item = rowToItem(row);
     item.tagIds = tagsByItem[item.id];
+    item.targetItemIds = targetsByItem[item.id];
     items.push_back(std::move(item));
   }
   co_return items;
@@ -164,17 +239,26 @@ drogon::Task<Item> ItemService::update(int64_t userId, int64_t receiptId, int64_
 
     auto item = itemToInput(rowToItem(current[0]));
     bool tagsGiven = false;
-    applyItemPatch(item, body, tagsGiven);
+    bool targetsGiven = false;
+    applyItemPatch(item, body, tagsGiven, targetsGiven);
     if (body.contains("category_id") && item.categoryId) {
       co_await requireCategoryFitsKind(transaction, userId, *item.categoryId, kind);
+    }
+    // The row lock above holds off a concurrent replaceTargets (it locks its targets FOR UPDATE),
+    // so no new link to this item can appear between this check and the commit.
+    if (item.amountCents <= 0 && co_await isTarget(transaction, itemId)) {
+      throw ValidationError("this item is a target of another item, so its amount must stay positive");
     }
 
     co_await transaction->execSqlCoro(
         "UPDATE items SET name = $1, quantity = $2::float8, unit_price_cents = $3, amount_cents = $4, "
-        "category_id = $5, informational = $6 WHERE id = $7",
-        item.name, item.quantity, item.unitPriceCents, item.amountCents, item.categoryId, item.informational, itemId);
+        "category_id = $5 WHERE id = $6",
+        item.name, item.quantity, item.unitPriceCents, item.amountCents, item.categoryId, itemId);
     if (tagsGiven) {
       co_await replaceTags(transaction, userId, itemId, item.tagIds);
+    }
+    if (targetsGiven) {
+      co_await replaceTargets(transaction, userId, receiptId, itemId, item.targetItemIds);
     }
     auto updated = co_await fetchItem(transaction, itemId);
     co_return updated;

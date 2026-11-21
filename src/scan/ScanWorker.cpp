@@ -53,7 +53,6 @@ struct Snapshot {
   std::optional<std::string> merchant;
   std::optional<std::string> purchaseDate;
   bool taxDeductible;
-  std::optional<int64_t> offsetsReceiptId;
   std::string updatedAt;
   int64_t itemCount;
 };
@@ -110,7 +109,7 @@ drogon::Task<std::optional<Snapshot>> readSnapshot(drogon::orm::DbClientPtr db, 
                                                    bool forUpdate) {
   auto result = co_await db->execSqlCoro(
       std::string("SELECT reviewed_at IS NOT NULL AS reviewed, kind, total_cents, currency, merchant, "
-                  "purchase_date::text AS purchase_date, tax_deductible, offsets_receipt_id, "
+                  "purchase_date::text AS purchase_date, tax_deductible, "
                   "updated_at::text AS updated_at, "
                   "(SELECT count(*) FROM items i WHERE i.receipt_id = r.id) AS item_count "
                   "FROM receipts r WHERE r.id = $1 AND r.scan_state = $2 AND r.scan_started_at = $3::timestamptz") +
@@ -128,7 +127,6 @@ drogon::Task<std::optional<Snapshot>> readSnapshot(drogon::orm::DbClientPtr db, 
       optString(row, "merchant"),
       optString(row, "purchase_date"),
       row["tax_deductible"].as<bool>(),
-      optInt(row, "offsets_receipt_id"),
       row["updated_at"].as<std::string>(),
       row["item_count"].as<int64_t>(),
   };
@@ -175,7 +173,6 @@ receipts::ItemInput toItemInput(const ScannedItem &scanned, const std::string &k
   input.quantity = scanned.quantity;
   input.unitPriceCents = scanned.unitPriceCents;
   input.amountCents = scanned.amountCents;
-  input.informational = scanned.informational;
   if (scanned.category) {
     const bool incomeSide = receipts::rulesFor(kind).usesIncomeCategories;
     for (const auto &category : taxonomy.categories) {
@@ -196,33 +193,54 @@ receipts::ItemInput toItemInput(const ScannedItem &scanned, const std::string &k
   return input;
 }
 
+// The ids of the items that items[i] applies to, keeping only the positions that pass
+// ItemService's attribution rules, so that a scanner's slip drops a link rather than failing the
+// scan: in range, not itself, a positive amount, and not an item that applies to others itself.
+std::vector<int64_t> scannedTargets(const std::vector<ScannedItem> &items, size_t i, const std::vector<int64_t> &ids) {
+  std::vector<int64_t> targets;
+  for (int position : items[i].appliesTo) {
+    const auto t = static_cast<size_t>(position - 1);
+    if (t >= items.size() || t == i || items[t].amountCents <= 0 || !items[t].appliesTo.empty() ||
+        std::find(targets.begin(), targets.end(), ids[t]) != targets.end()) {
+      continue;
+    }
+    targets.push_back(ids[t]);
+  }
+  return targets;
+}
+
 drogon::Task<> insertScannedItems(const std::shared_ptr<drogon::orm::Transaction> &transaction,
                                   const ScanWorker::Claim &claim, const std::string &kind,
                                   const std::vector<ScannedItem> &items, const Taxonomy &taxonomy) {
+  std::vector<int64_t> ids;
   for (const auto &scanned : items) {
     auto input = toItemInput(scanned, kind, taxonomy);
-    co_await receipts::ItemService::insert(transaction, claim.userId, claim.receiptId, kind, input);
+    ids.push_back(co_await receipts::ItemService::insert(transaction, claim.userId, claim.receiptId, kind, input));
+  }
+  for (size_t i = 0; i < items.size(); ++i) {
+    auto targets = scannedTargets(items, i, ids);
+    if (!targets.empty()) {
+      co_await receipts::ItemService::replaceTargets(transaction, claim.userId, claim.receiptId, ids[i], targets);
+    }
   }
 }
 
 // Extraction mode (row never reviewed, so nothing in it is trusted): the scan's fields and items
 // replace the row's. Fields the scan doesn't cover but that its kind constrains are reconciled
 // so the row stays valid: tax_deductible is cleared unless the scanned kind allows it (it's also
-// a DB CHECK), offsets_receipt_id unless the kind can offset.
+// a DB CHECK).
 drogon::Task<> writeExtraction(const std::shared_ptr<drogon::orm::Transaction> &transaction,
                                const ScanWorker::Claim &claim, const ScanResult &result, const Taxonomy &taxonomy,
                                const Snapshot &snapshot) {
   const auto &rules = receipts::rulesFor(result.kind);
   const std::string direction(*rules.canonicalDirection);
   const bool taxDeductible = snapshot.taxDeductible && rules.allowsTaxDeductible;
-  const auto offsets = rules.canOffset ? snapshot.offsetsReceiptId : std::nullopt;
   co_await transaction->execSqlCoro(
       "UPDATE receipts SET kind = $1, direction = $2, total_cents = $3, currency = $4, merchant = $5, "
-      "store_name_raw = $6, purchase_date = $7::date, tax_deductible = $8, offsets_receipt_id = $9, "
-      "raw_ocr_json = $10::jsonb, scan_state = $11, scan_started_at = NULL, proposed_at = now(), "
-      "updated_at = now() WHERE id = $12",
+      "store_name_raw = $6, purchase_date = $7::date, tax_deductible = $8, raw_ocr_json = $9::jsonb, "
+      "scan_state = $10, scan_started_at = NULL, proposed_at = now(), updated_at = now() WHERE id = $11",
       result.kind, direction, result.totalCents, result.currency, result.merchant, result.storeNameRaw,
-      result.purchaseDate, taxDeductible, offsets, result.raw.dump(), std::string(scan_state::kIdle), claim.receiptId);
+      result.purchaseDate, taxDeductible, result.raw.dump(), std::string(scan_state::kIdle), claim.receiptId);
   co_await transaction->execSqlCoro("DELETE FROM items WHERE receipt_id = $1", claim.receiptId);
   co_await insertScannedItems(transaction, claim, result.kind, result.items, taxonomy);
 }

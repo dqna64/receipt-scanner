@@ -41,7 +41,6 @@ struct ReceiptSummary {
   std::optional<std::string> note;
   std::string source;
   std::optional<int64_t> paymentMethodId;
-  std::optional<int64_t> offsetsReceiptId;
   std::optional<double> fxRateToAud;
   std::optional<int64_t> audEquivalentCents;
   // ISO-8601 UTC. needsReview/isConfirmed come from v_receipt_state, the single source for the
@@ -153,11 +152,9 @@ private:
   drogon::Task<> storeImages(const std::shared_ptr<drogon::orm::Transaction> &transaction, int64_t userId, int64_t receiptId,
                              const std::vector<PreparedImage> &prepared);
 
-  // The ownership checks shared by createManual and updateReceipt: payment method and offset
-  // target must be userId's, and the offset target a purchase other than the receipt itself
-  // (receiptId is nullopt on create).
+  // The ownership check shared by createManual and updateReceipt: the payment method must be userId's.
   drogon::Task<> validateReferences(const std::shared_ptr<drogon::orm::Transaction> &transaction, int64_t userId,
-                                    std::optional<int64_t> receiptId, const EditableReceipt &receipt);
+                                    const EditableReceipt &receipt);
 };
 
 } // namespace receipt_scanner::receipts

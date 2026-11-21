@@ -18,8 +18,6 @@ struct KindRules {
   std::string_view name;
   std::optional<std::string_view> canonicalDirection; // nullopt: set freely (a transfer goes either way)
   bool allowsTaxDeductible;                            // only purchases
-  bool canOffset;                                      // may set offsets_receipt_id...
-  bool isOffsetTarget;                                 // ...pointing at a receipt of this kind
   bool usesIncomeCategories;                           // else expense categories (spec Review)
 
   // How a scanner recognises and reads this kind, in provider-neutral words that an LLM adapter
@@ -33,16 +31,16 @@ struct KindRules {
 };
 
 inline constexpr std::array<KindRules, 5> kKinds{{
-    {.name = "purchase", .canonicalDirection = "outflow", .allowsTaxDeductible = true, .canOffset = false,
-     .isOffsetTarget = true, .usesIncomeCategories = false,
+    {.name = "purchase", .canonicalDirection = "outflow", .allowsTaxDeductible = true,
+     .usesIncomeCategories = false,
      .scanDocuments = "a receipt, tax invoice or order confirmation for something bought",
      .scanTotal = "the final amount paid, after discounts and including tax, surcharges and tips that are printed"},
-    {.name = "refund", .canonicalDirection = "inflow", .allowsTaxDeductible = false, .canOffset = true,
-     .isOffsetTarget = false, .usesIncomeCategories = false,
+    {.name = "refund", .canonicalDirection = "inflow", .allowsTaxDeductible = false,
+     .usesIncomeCategories = false,
      .scanDocuments = "a return or refund docket from the business that sold something: money back for a return",
      .scanTotal = "the amount refunded"},
-    {.name = "reimbursement", .canonicalDirection = "inflow", .allowsTaxDeductible = false, .canOffset = true,
-     .isOffsetTarget = false, .usesIncomeCategories = false,
+    {.name = "reimbursement", .canonicalDirection = "inflow", .allowsTaxDeductible = false,
+     .usesIncomeCategories = false,
      .scanDocuments = "proof that someone (an employer, a friend) paid the user back for an expense: an expense "
                       "app or claim marked reimbursed or paid, a remittance advice, a payment notification",
      .scanTotal = "the amount actually paid back to the user for the expense shown, in the currency it was "
@@ -61,16 +59,15 @@ inline constexpr std::array<KindRules, 5> kKinds{{
                   "for it, amount equal to the total. When they don't say what it paid back at all (no note, or a "
                   "note such as \"thanks\"), list exactly one item: name \"Reimbursement\", amount equal to the "
                   "total, category null."},
-    {.name = "income", .canonicalDirection = "inflow", .allowsTaxDeductible = false, .canOffset = false,
-     .isOffsetTarget = false, .usesIncomeCategories = true,
+    {.name = "income", .canonicalDirection = "inflow", .allowsTaxDeductible = false,
+     .usesIncomeCategories = true,
      .scanDocuments = "a payslip, pay advice or paycheck",
      .scanTotal = "the NET pay (the take-home amount paid into the bank), never the gross",
      .scanRules = "merchant and store_name_raw are the employer, and purchase_date is the pay date.\n"
-                  "- Exactly one item with informational=false: name \"Net pay\", amount equal to the total.\n"
-                  "- Optionally, gross pay, tax withheld, superannuation and other deductions as separate items "
-                  "with informational=true and category null."},
-    {.name = "transfer", .canonicalDirection = std::nullopt, .allowsTaxDeductible = false, .canOffset = false,
-     .isOffsetTarget = false, .usesIncomeCategories = false},
+                  "- Exactly one item: name \"Net pay\", amount equal to the total. Gross pay, tax withheld, "
+                  "superannuation and other deductions are not items."},
+    {.name = "transfer", .canonicalDirection = std::nullopt, .allowsTaxDeductible = false,
+     .usesIncomeCategories = false},
 }};
 
 inline constexpr std::array<std::string_view, 2> kDirections{"inflow", "outflow"};

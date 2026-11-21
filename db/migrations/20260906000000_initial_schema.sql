@@ -149,7 +149,6 @@ CREATE TABLE receipts (
   -- Set only on recurring-generated rows; unique (recurring_id, occurrence_ordinal) below
   -- makes generation idempotent (a double timer tick or crash-recovery can't double-create).
   occurrence_ordinal INTEGER,
-  offsets_receipt_id BIGINT REFERENCES receipts(id) ON DELETE SET NULL,
   raw_ocr_json JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -164,7 +163,9 @@ CREATE TABLE receipts (
   CONSTRAINT chk_tax_deductible_purchase_only CHECK (NOT tax_deductible OR kind = 'purchase'),
   -- NULLs are distinct under UNIQUE, so ordinary (non-recurring) rows -- both columns
   -- NULL -- never collide with each other here.
-  CONSTRAINT uq_recurring_occurrence UNIQUE (recurring_id, occurrence_ordinal)
+  CONSTRAINT uq_recurring_occurrence UNIQUE (recurring_id, occurrence_ordinal),
+  -- Target of items' composite FK, which keeps an item's user_id equal to its receipt's.
+  CONSTRAINT uq_receipts_id_user UNIQUE (id, user_id)
 );
 CREATE INDEX idx_receipts_user_id ON receipts(user_id);
 -- Serves both the exact-total dup probe and the imageless tolerance-band range scan (spec
@@ -198,17 +199,19 @@ CREATE INDEX idx_receipt_images_dup_check ON receipt_images(user_id, image_sha25
 -- Load-bearing for categorization (decided 2a): manual/quick-add entry auto-creates one
 -- implicit item per receipt, so category breakdown stays item-sourced everywhere. Item
 -- REVIEW stays optional; item EXISTENCE does not.
+-- user_id is denormalized from the receipt (the composite FK keeps it equal) so that
+-- item_attributions can require both ends of a link to belong to one user with plain FKs.
 CREATE TABLE items (
   id BIGSERIAL PRIMARY KEY,
-  receipt_id BIGINT NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
+  receipt_id BIGINT NOT NULL,
+  user_id BIGINT NOT NULL,
   name TEXT,
   quantity NUMERIC,
   unit_price_cents BIGINT,
   amount_cents BIGINT NOT NULL DEFAULT 0,
   category_id BIGINT REFERENCES categories(id) ON DELETE SET NULL,
-  -- Payslip gross/tax/super breakdown lines etc. (super boundary) -- excluded from every
-  -- amount-sum, category-breakdown aggregation, and the sum-mismatch warning.
-  informational BOOLEAN NOT NULL DEFAULT false
+  CONSTRAINT fk_items_receipt FOREIGN KEY (receipt_id, user_id) REFERENCES receipts(id, user_id) ON DELETE CASCADE,
+  CONSTRAINT uq_items_id_user UNIQUE (id, user_id)
 );
 CREATE INDEX idx_items_receipt_id ON items(receipt_id);
 CREATE INDEX idx_items_category_id ON items(category_id);
@@ -218,6 +221,24 @@ CREATE TABLE item_tags (
   tag_id BIGINT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
   PRIMARY KEY (item_id, tag_id)
 );
+
+-- Item attribution (spec Item attribution): item_id was incurred for, or because of,
+-- target_item_id -- a surcharge for the dishes it was charged on, a reimbursement for the
+-- purchase it paid back. The attributed category view splits an item's amount across its
+-- targets' categories in proportion to their amounts. The composite FKs keep both ends on one
+-- user; the rules that need other rows (no chains, positive target amounts, a target on another
+-- receipt must be reviewed) live in ItemService.
+CREATE TABLE item_attributions (
+  user_id BIGINT NOT NULL,
+  item_id BIGINT NOT NULL,
+  target_item_id BIGINT NOT NULL,
+  PRIMARY KEY (item_id, target_item_id),
+  CONSTRAINT fk_item_attributions_item FOREIGN KEY (item_id, user_id) REFERENCES items(id, user_id) ON DELETE CASCADE,
+  CONSTRAINT fk_item_attributions_target
+    FOREIGN KEY (target_item_id, user_id) REFERENCES items(id, user_id) ON DELETE CASCADE,
+  CONSTRAINT chk_item_attributions_not_self CHECK (item_id <> target_item_id)
+);
+CREATE INDEX idx_item_attributions_target ON item_attributions(target_item_id);
 
 -- Derived predicates live in ONE place, not inlined per query -- but LAYERED, because
 -- "confirmed & current" and "counts as spend" are different memberships and some queries
@@ -267,8 +288,7 @@ SELECT
   vcs.purchase_date,
   vcs.kind
 FROM items i
-JOIN v_countable_spend vcs ON vcs.id = i.receipt_id
-WHERE NOT i.informational;
+JOIN v_countable_spend vcs ON vcs.id = i.receipt_id;
 
 CREATE VIEW v_income_items AS
 SELECT
@@ -280,8 +300,7 @@ SELECT
   vi.currency,
   vi.purchase_date
 FROM items i
-JOIN v_income vi ON vi.id = i.receipt_id
-WHERE NOT i.informational;
+JOIN v_income vi ON vi.id = i.receipt_id;
 
 -- migrate:down
 
@@ -291,6 +310,7 @@ DROP VIEW IF EXISTS v_income;
 DROP VIEW IF EXISTS v_countable_spend;
 DROP VIEW IF EXISTS v_receipt_state;
 
+DROP TABLE IF EXISTS item_attributions;
 DROP TABLE IF EXISTS item_tags;
 DROP TABLE IF EXISTS items;
 DROP TABLE IF EXISTS receipt_images;

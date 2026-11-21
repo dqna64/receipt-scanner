@@ -225,8 +225,9 @@ TEST_CASE("manual: cash coffee is born reviewed with one implicit categorized it
   }());
 }
 
-TEST_CASE("manual: refund links to its purchase and nets against spend", "[ledger]") {
+TEST_CASE("manual: a refund's item targets the purchase item it refunds and nets against spend", "[ledger]") {
   auto service = receiptService();
+  ItemService items(testDb());
   drogon::sync_wait([&]() -> drogon::Task<> {
     co_await wipe();
     auto userId = co_await registerUser("refund@example.com");
@@ -235,23 +236,25 @@ TEST_CASE("manual: refund links to its purchase and nets against spend", "[ledge
     auto jacket = body(R"({"merchant": "Uniqlo", "total_cents": 8000})");
     jacket["category_id"] = clothing;
     auto purchaseId = co_await service.createManual(userId, jacket);
+    auto jacketItem = (co_await items.list(userId, purchaseId))[0].id;
 
-    auto refund = body(R"({"kind": "refund", "merchant": "Uniqlo", "total_cents": 8000})");
-    refund["category_id"] = clothing;
-    refund["offsets_receipt_id"] = purchaseId;
+    auto refund = body(R"({"kind": "refund", "merchant": "Uniqlo", "total_cents": 8000, "items": [{"amount_cents": 8000}]})");
+    refund["items"][0]["category_id"] = clothing;
+    refund["items"][0]["target_item_ids"] = nlohmann::json::array({jacketItem});
     auto refundId = co_await service.createManual(userId, refund);
 
     auto receipt = co_await service.getReceipt(userId, refundId);
     CHECK(receipt->direction == "inflow");
-    CHECK(receipt->offsetsReceiptId == purchaseId);
+    auto refundItems = co_await items.list(userId, refundId);
+    CHECK(refundItems[0].targetItemIds == std::vector<int64_t>{jacketItem});
 
     auto spend = co_await scalar("SELECT COALESCE(SUM(signed_spend_cents), 0) FROM v_countable_spend WHERE user_id = $1",
                                  userId);
     CHECK(spend == 0);
 
-    // A refund can only offset a purchase, and only the user's own.
-    auto refundOfRefund = body(R"({"kind": "refund", "total_cents": 100})");
-    refundOfRefund["offsets_receipt_id"] = refundId;
+    // The refund's item has a target, so it can't be one: no chains.
+    auto refundOfRefund = body(R"({"kind": "refund", "total_cents": 100, "items": [{"amount_cents": 100}]})");
+    refundOfRefund["items"][0]["target_item_ids"] = nlohmann::json::array({refundItems[0].id});
     auto rejected = co_await throws<ValidationError>(service.createManual(userId, refundOfRefund));
     CHECK(rejected);
   }());
@@ -345,7 +348,6 @@ TEST_CASE("manual: invalid kind/direction/field combinations are rejected and cr
         R"({"total_cents": 100, "totl": 1})",                                      // unknown field
         R"({"total_cents": 100, "purchase_date": "2026-02-30"})",
         R"({"total_cents": 100, "fx_rate_to_aud": 1.5})",                          // AUD needs no rate
-        R"({"total_cents": 100, "offsets_receipt_id": 1})",                        // purchase can't offset
         R"({"total_cents": 100, "category_id": 1, "items": [{"amount_cents": 100}]})",
         R"([1, 2])",
     };
@@ -436,15 +438,16 @@ TEST_CASE("manual: another tenant's payment method, category, offset target or t
     withPayment["payment_method_id"] = cashA;
     auto withCategory = body(R"({"total_cents": 100})");
     withCategory["category_id"] = groceriesA;
-    auto withOffset = body(R"({"kind": "refund", "total_cents": 100})");
-    withOffset["offsets_receipt_id"] = purchaseA;
+    auto itemA = co_await scalar("SELECT id FROM items WHERE receipt_id = $1", purchaseA);
+    auto withTarget = body(R"({"kind": "refund", "total_cents": 100, "items": [{"amount_cents": 100}]})");
+    withTarget["items"][0]["target_item_ids"] = nlohmann::json::array({itemA});
     auto withTag = body(R"({"total_cents": 100, "items": [{"amount_cents": 100}]})");
     withTag["items"][0]["tag_ids"] = nlohmann::json::array();
     withTag["items"][0]["tag_ids"].push_back(tagA.id);
 
     auto r1 = co_await throws<ValidationError>(service.createManual(userB, withPayment));
     auto r2 = co_await throws<ValidationError>(service.createManual(userB, withCategory));
-    auto r3 = co_await throws<ValidationError>(service.createManual(userB, withOffset));
+    auto r3 = co_await throws<ValidationError>(service.createManual(userB, withTarget));
     auto r4 = co_await throws<ValidationError>(service.createManual(userB, withTag));
     CHECK(r1);
     CHECK(r2);
@@ -544,7 +547,7 @@ TEST_CASE("patch: another tenant's receipt is not found", "[ledger]") {
   }());
 }
 
-TEST_CASE("items: CRUD with tag assignment; informational items stay out of income sums", "[ledger]") {
+TEST_CASE("items: CRUD with tag assignment", "[ledger]") {
   auto service = receiptService();
   ItemService items(testDb());
   TagService tags(testDb());
@@ -559,22 +562,22 @@ TEST_CASE("items: CRUD with tag assignment; informational items stay out of inco
     pay["category_id"] = salary;
     auto id = co_await service.createManual(userId, pay);
 
-    auto gross = body(R"({"name": "gross pay", "amount_cents": 400000, "informational": true})");
-    gross["tag_ids"] = nlohmann::json::array();
-    gross["tag_ids"].push_back(tag.id);
-    auto grossItem = co_await items.create(userId, id, gross);
-    CHECK(grossItem.informational);
+    auto bonus = body(R"({"name": "bonus", "amount_cents": 50000})");
+    bonus["category_id"] = salary;
+    bonus["tag_ids"] = nlohmann::json::array();
+    bonus["tag_ids"].push_back(tag.id);
+    auto grossItem = co_await items.create(userId, id, bonus);
     CHECK(grossItem.tagIds == std::vector<int64_t>{tag.id});
 
     auto income = co_await scalar("SELECT COALESCE(SUM(amount_cents), 0) FROM v_income_items WHERE user_id = $1",
                                   userId);
-    CHECK(income == 300000);
+    CHECK(income == 350000);
 
-    auto rename = body(R"({"name": "gross", "tag_ids": []})");
+    auto rename = body(R"({"name": "bonus pay", "tag_ids": []})");
     auto renamed = co_await items.update(userId, id, grossItem.id, rename);
-    CHECK(renamed.name == "gross");
+    CHECK(renamed.name == "bonus pay");
     CHECK(renamed.tagIds.empty());
-    CHECK(renamed.amountCents == 400000); // untouched fields survive a partial update
+    CHECK(renamed.amountCents == 50000); // untouched fields survive a partial update
 
     co_await items.remove(userId, id, grossItem.id);
     auto list = co_await items.list(userId, id);
@@ -582,6 +585,103 @@ TEST_CASE("items: CRUD with tag assignment; informational items stay out of inco
 
     auto gone = co_await throws<NotFoundError>(items.remove(userId, id, grossItem.id));
     CHECK(gone);
+  }());
+}
+
+// True iff running `sql` (one bigint argument per placeholder) raises a database error, e.g. a
+// constraint violation.
+drogon::Task<bool> sqlFails(const std::string &sql, int64_t a, int64_t b, int64_t c) {
+  try {
+    co_await testDb()->execSqlCoro(sql, a, b, c);
+  } catch (const drogon::orm::DrogonDbException &) {
+    co_return true;
+  }
+  co_return false;
+}
+
+TEST_CASE("items: attribution targets and their rules", "[ledger]") {
+  auto service = receiptService();
+  ItemService items(testDb());
+  drogon::sync_wait([&]() -> drogon::Task<> {
+    co_await wipe();
+    auto userId = co_await registerUser("attribution@example.com");
+    auto dining = co_await idOf("categories", userId, "dining/takeaway");
+    auto fees = co_await idOf("categories", userId, "fees & charges");
+
+    auto dinner = body(R"({"total_cents": 3030, "items": [{"name": "pho", "amount_cents": 2000},
+                                                         {"name": "rolls", "amount_cents": 1000}]})");
+    dinner["items"][0]["category_id"] = dining;
+    dinner["items"][1]["category_id"] = dining;
+    auto receiptId = co_await service.createManual(userId, dinner);
+    auto listed = co_await items.list(userId, receiptId);
+    auto pho = listed[0].id;
+    auto rolls = listed[1].id;
+
+    // A surcharge keeps its own category and targets the dishes it was charged on.
+    auto surchargeBody = body(R"({"name": "surcharge", "amount_cents": 30})");
+    surchargeBody["category_id"] = fees;
+    surchargeBody["target_item_ids"] = nlohmann::json::array({rolls, pho});
+    auto surcharge = co_await items.create(userId, receiptId, surchargeBody);
+    CHECK(surcharge.categoryId == fees);
+    CHECK(surcharge.targetItemIds == std::vector<int64_t>{pho, rolls});
+    auto relisted = co_await items.list(userId, receiptId);
+    CHECK(relisted[2].targetItemIds == std::vector<int64_t>{pho, rolls});
+
+    const auto targeting = [](std::vector<int64_t> ids) {
+      auto patch = nlohmann::json::object();
+      patch["target_item_ids"] = ids;
+      return patch;
+    };
+    // Not itself; not an item that has targets (no chains); and an item that is a target can't
+    // gain targets of its own.
+    auto self = co_await throws<ValidationError>(items.update(userId, receiptId, surcharge.id, targeting({surcharge.id})));
+    auto chain = co_await throws<ValidationError>(items.update(userId, receiptId, rolls, targeting({surcharge.id})));
+    auto targetGainsTargets = co_await throws<ValidationError>(items.update(userId, receiptId, pho, targeting({rolls})));
+    CHECK(self);
+    CHECK(chain);
+    CHECK(targetGainsTargets);
+
+    // Targets need a positive amount, and an item that is a target keeps one.
+    auto discount = co_await items.create(userId, receiptId, body(R"({"name": "discount", "amount_cents": -500})"));
+    auto tip = co_await items.create(userId, receiptId, body(R"({"name": "tip", "amount_cents": 200})"));
+    auto negativeTarget = co_await throws<ValidationError>(items.update(userId, receiptId, tip.id, targeting({discount.id})));
+    auto zeroedTarget = co_await throws<ValidationError>(items.update(userId, receiptId, pho, body(R"({"amount_cents": 0})")));
+    CHECK(negativeTarget);
+    CHECK(zeroedTarget);
+
+    // A target on another receipt must be reviewed (an extraction rescan replaces an unreviewed
+    // receipt's items). Manual entries are born reviewed, so make an unreviewed one directly.
+    auto unreviewed = co_await scalar("INSERT INTO receipts (user_id, kind, direction, source, total_cents) "
+                                      "VALUES ($1, 'purchase', 'outflow', 'scanned', 900) RETURNING id",
+                                      userId);
+    auto unreviewedItem = (co_await testDb()->execSqlCoro(
+        "INSERT INTO items (receipt_id, user_id, amount_cents) VALUES ($1, $2, 900) RETURNING id", unreviewed,
+        userId))[0]["id"].as<int64_t>();
+    auto early = co_await throws<ValidationError>(items.update(userId, receiptId, tip.id, targeting({unreviewedItem})));
+    CHECK(early);
+    co_await testDb()->execSqlCoro("UPDATE receipts SET reviewed_at = now() WHERE id = $1", unreviewed);
+    auto linked = co_await items.update(userId, receiptId, tip.id, targeting({unreviewedItem}));
+    CHECK(linked.targetItemIds == std::vector<int64_t>{unreviewedItem});
+
+    // Deleting a target drops just that link; an empty list clears the rest.
+    co_await items.remove(userId, receiptId, rolls);
+    auto afterDelete = co_await items.list(userId, receiptId);
+    CHECK(afterDelete[1].targetItemIds == std::vector<int64_t>{pho});
+    auto cleared = co_await items.update(userId, receiptId, surcharge.id, targeting({}));
+    CHECK(cleared.targetItemIds.empty());
+
+    // The schema itself refuses a link between two users' items, and an item's user other than its
+    // receipt's.
+    auto otherUser = co_await registerUser("attribution-b@example.com");
+    auto otherReceipt = co_await service.createManual(otherUser, body(R"({"total_cents": 100})"));
+    auto otherItem = co_await scalar("SELECT id FROM items WHERE receipt_id = $1", otherReceipt);
+    auto crossUserLink = co_await sqlFails(
+        "INSERT INTO item_attributions (user_id, item_id, target_item_id) VALUES ($1, $2, $3)", userId, tip.id,
+        otherItem);
+    auto mismatchedItem = co_await sqlFails(
+        "INSERT INTO items (receipt_id, user_id, amount_cents) VALUES ($1, $2, $3)", receiptId, otherUser, 100);
+    CHECK(crossUserLink);
+    CHECK(mismatchedItem);
   }());
 }
 

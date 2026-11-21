@@ -59,11 +59,11 @@ nlohmann::json purchaseOutput() {
       {"items",
        nlohmann::json::array({
            {{"name", "Bananas"}, {"quantity", 2}, {"unit_price", 2.18}, {"amount", 4.35},
-            {"category", "groceries"}, {"informational", false}, {"tags", nlohmann::json::array()}},
+            {"category", "groceries"}, {"applies_to", nlohmann::json::array()}, {"tags", nlohmann::json::array()}},
            {{"name", "Member saving"}, {"quantity", nullptr}, {"unit_price", nullptr}, {"amount", -1.0},
-            {"category", nullptr}, {"informational", false}, {"tags", nlohmann::json::array()}},
+            {"category", nullptr}, {"applies_to", {1, 0}}, {"tags", nlohmann::json::array()}},
            {{"name", "  "}, {"quantity", 0}, {"unit_price", nullptr}, {"amount", 20.15},
-            {"category", nullptr}, {"informational", false}, {"tags", nlohmann::json::array({"japan-trip"})}},
+            {"category", nullptr}, {"applies_to", nlohmann::json::array()}, {"tags", nlohmann::json::array({"japan-trip"})}},
        })},
   };
 }
@@ -123,6 +123,7 @@ TEST_CASE("anthropic: extraction asks for the kind and offers both category side
   // "Other" duplicates "other" case-insensitively, so it appears once.
   CHECK(enumOf(item["properties"]["category"]) == std::vector<std::string>{"groceries", "fuel", "other", "salary"});
   CHECK(item["properties"]["tags"]["items"]["enum"] == nlohmann::json({"japan-trip"}));
+  CHECK(item["properties"]["applies_to"]["items"]["type"] == "integer");
   CHECK(request["messages"][0]["content"].size() == 2); // one image needs no "Image 1:" label
 }
 
@@ -190,6 +191,8 @@ TEST_CASE("anthropic: a reply is parsed into cents, skipping the thinking block"
   CHECK(result.items[0].quantity == 2.0);
   CHECK(result.items[0].category == "groceries");
   CHECK(result.items[1].amountCents == -100);
+  CHECK(result.items[1].appliesTo == std::vector<int>{1}); // positions count from 1; a 0 is dropped
+  CHECK(result.items[0].appliesTo.empty());
   CHECK_FALSE(result.items[2].name);
   CHECK_FALSE(result.items[2].quantity);
   CHECK(result.items[2].tags == std::vector<std::string>{"japan-trip"});
@@ -199,7 +202,7 @@ TEST_CASE("anthropic: a reply is parsed into cents, skipping the thinking block"
 
   auto withZeroLine = purchaseOutput();
   withZeroLine["items"].push_back({{"name", "Docket Deal"}, {"quantity", nullptr}, {"unit_price", nullptr},
-                                   {"amount", -0.0}, {"category", nullptr}, {"informational", false}});
+                                   {"amount", -0.0}, {"category", nullptr}, {"applies_to", nlohmann::json::array()}});
   CHECK(AnthropicScanProvider::parseResponse(response(withZeroLine), extractionContext()).items.size() == 3);
 }
 
@@ -252,12 +255,9 @@ TEST_CASE("anthropic: unusable replies are ScanErrors", "[anthropic]") {
   }
 }
 
-TEST_CASE("anthropic: items add up when the non-informational ones sum to the total", "[anthropic]") {
+TEST_CASE("anthropic: items add up when they sum to the total", "[anthropic]") {
   auto result = AnthropicScanProvider::parseResponse(response(purchaseOutput()), extractionContext());
   CHECK(AnthropicScanProvider::itemsAddUp(result)); // 4.35 - 1.00 + 20.15, the discount line included
-
-  result.items.push_back({.name = "Gross pay", .amountCents = 100000, .informational = true});
-  CHECK(AnthropicScanProvider::itemsAddUp(result));
 
   result.totalCents += 1;
   CHECK_FALSE(AnthropicScanProvider::itemsAddUp(result));

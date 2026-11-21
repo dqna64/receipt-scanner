@@ -32,11 +32,9 @@ TEST_CASE("coroutine DB round-trip", "[db]") {
   }());
 }
 
-// Exercises the Invariants truth table (spec) through the actual views, not just the SQL
-// sanity-checked manually during Step 4: income never leaks into spend, and an
-// `informational` item (payslip gross/tax/super breakdown lines, super boundary) is excluded
-// from item-level sums.
-TEST_CASE("Invariants: income excluded from spend, item-level informational exclusion", "[db][invariants]") {
+// Exercises the Invariants truth table (spec) through the actual views: income never leaks into
+// spend, and its items reach the income item view.
+TEST_CASE("Invariants: income excluded from spend, included in the income views", "[db][invariants]") {
   const auto &db = testClient();
 
   drogon::sync_wait([&]() -> drogon::Task<> {
@@ -58,11 +56,9 @@ TEST_CASE("Invariants: income excluded from spend, item-level informational excl
     auto receiptId = receiptResult[0]["id"].as<int64_t>();
 
     co_await db->execSqlCoro(
-        "INSERT INTO items (receipt_id, name, amount_cents, category_id) VALUES ($1, 'net pay', 300000, $2)",
-        receiptId, categoryId);
-    co_await db->execSqlCoro(
-        "INSERT INTO items (receipt_id, name, amount_cents, informational) VALUES ($1, 'gross pay', 400000, true)",
-        receiptId);
+        "INSERT INTO items (receipt_id, user_id, name, amount_cents, category_id) "
+        "VALUES ($1, $2, 'net pay', 300000, $3)",
+        receiptId, userId, categoryId);
 
     auto spendCheck = co_await db->execSqlCoro("SELECT COUNT(*) AS n FROM v_countable_spend WHERE id = $1", receiptId);
     REQUIRE(spendCheck[0]["n"].as<int64_t>() == 0);
@@ -72,7 +68,7 @@ TEST_CASE("Invariants: income excluded from spend, item-level informational excl
 
     auto itemSumCheck = co_await db->execSqlCoro(
         "SELECT COALESCE(SUM(amount_cents), 0) AS total FROM v_income_items WHERE receipt_id = $1", receiptId);
-    REQUIRE(itemSumCheck[0]["total"].as<int64_t>() == 300000); // excludes the 400000 informational item
+    REQUIRE(itemSumCheck[0]["total"].as<int64_t>() == 300000);
 
     co_await db->execSqlCoro("TRUNCATE users, categories, receipts, items RESTART IDENTITY CASCADE");
   }());

@@ -33,8 +33,10 @@ struct ScannedItem {
   std::optional<int64_t> unitPriceCents{};
   int64_t amountCents = 0;
   std::optional<std::string> category{}; // a name from ScanContext, or empty
-  bool informational = false;            // payslip gross/tax/super lines (spec super boundary)
   std::vector<std::string> tags{};       // names from ScanContext
+  // Positions in the scan's item list, counting from 1, of the items this one was incurred for
+  // (a surcharge's dishes, a deal's products; spec Item attribution). Empty for most items.
+  std::vector<int> appliesTo{};
 };
 
 // Amounts are *_cents in the spec's unit: 1/100 of the main unit for every currency.

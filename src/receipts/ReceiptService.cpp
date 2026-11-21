@@ -52,7 +52,7 @@ std::string isoUtc(const std::string &column) {
 const std::string &receiptSelect() {
   static const std::string sql =
       "SELECT id, store_name_raw, merchant, purchase_date::text AS purchase_date, total_cents, direction, currency, "
-      "kind, scan_state, tax_deductible, note, source, payment_method_id, offsets_receipt_id, "
+      "kind, scan_state, tax_deductible, note, source, payment_method_id, "
       "fx_rate_to_aud::float8 AS fx_rate_to_aud, aud_equivalent_cents, " +
       isoUtc("proposed_at") + ", " + isoUtc("reviewed_at") + ", needs_review, is_confirmed, " + isoUtc("created_at") +
       ", " + isoUtc("updated_at") + " FROM v_receipt_state";
@@ -75,7 +75,6 @@ ReceiptSummary rowToSummary(const drogon::orm::Row &row) {
       optString(row, "note"),
       row["source"].as<std::string>(),
       optInt(row, "payment_method_id"),
-      optInt(row, "offsets_receipt_id"),
       optDouble(row, "fx_rate_to_aud"),
       optInt(row, "aud_equivalent_cents"),
       optString(row, "proposed_at"),
@@ -100,7 +99,6 @@ EditableReceipt rowToEditable(const drogon::orm::Row &row) {
   r.paymentMethodId = optInt(row, "payment_method_id");
   r.taxDeductible = row["tax_deductible"].as<bool>();
   r.note = optString(row, "note");
-  r.offsetsReceiptId = optInt(row, "offsets_receipt_id");
   r.fxRateToAud = optDouble(row, "fx_rate_to_aud");
   return r;
 }
@@ -246,27 +244,12 @@ drogon::Task<std::variant<std::monostate, ImageConflict>> ReceiptService::addIma
 }
 
 drogon::Task<> ReceiptService::validateReferences(const std::shared_ptr<drogon::orm::Transaction> &transaction,
-                                                  int64_t userId, std::optional<int64_t> receiptId,
-                                                  const EditableReceipt &receipt) {
+                                                  int64_t userId, const EditableReceipt &receipt) {
   if (receipt.paymentMethodId) {
     auto owned = co_await transaction->execSqlCoro("SELECT 1 FROM payment_methods WHERE id = $1 AND user_id = $2",
                                                    *receipt.paymentMethodId, userId);
     if (owned.empty()) {
       throw ValidationError("payment_method_id does not exist");
-    }
-  }
-  if (receipt.offsetsReceiptId) {
-    if (receiptId && *receipt.offsetsReceiptId == *receiptId) {
-      throw ValidationError("a receipt cannot offset itself");
-    }
-    auto target = co_await transaction->execSqlCoro("SELECT kind FROM receipts WHERE id = $1 AND user_id = $2",
-                                                    *receipt.offsetsReceiptId, userId);
-    if (target.empty()) {
-      throw ValidationError("offsets_receipt_id does not exist");
-    }
-    const auto targetKind = target[0]["kind"].as<std::string>();
-    if (!rulesFor(targetKind).isOffsetTarget) {
-      throw ValidationError("offsets_receipt_id can't point at a " + targetKind);
     }
   }
 }
@@ -278,18 +261,18 @@ drogon::Task<int64_t> ReceiptService::createManual(int64_t userId, const nlohman
 
   auto transaction = co_await db_->newTransactionCoro();
   try { // rollback on every non-success exit -- see uploadReceipt
-    co_await validateReferences(transaction, userId, std::nullopt, r);
+    co_await validateReferences(transaction, userId, r);
 
     // Born reviewed: reviewed_at set, proposed_at NULL -> is_confirmed immediately (spec Capture).
     // fx_rate_to_aud is NUMERIC; ::float8 matches the double Drogon binds.
     auto result = co_await transaction->execSqlCoro(
         "INSERT INTO receipts (user_id, kind, direction, total_cents, currency, merchant, purchase_date, "
-        "payment_method_id, tax_deductible, note, offsets_receipt_id, fx_rate_to_aud, aud_equivalent_cents, "
-        "source, scan_state, reviewed_at) "
+        "payment_method_id, tax_deductible, note, fx_rate_to_aud, aud_equivalent_cents, source, scan_state, "
+        "reviewed_at) "
         "VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::date, (now() AT TIME ZONE 'Australia/Sydney')::date), "
-        "$8, $9, $10, $11, $12::float8, $13, $14, $15, now()) RETURNING id",
+        "$8, $9, $10, $11::float8, $12, $13, $14, now()) RETURNING id",
         userId, r.kind, r.direction, r.totalCents, r.currency, r.merchant, r.purchaseDate, r.paymentMethodId,
-        r.taxDeductible, r.note, r.offsetsReceiptId, r.fxRateToAud, audEquivalent, std::string(source::kManual),
+        r.taxDeductible, r.note, r.fxRateToAud, audEquivalent, std::string(source::kManual),
         std::string(scan_state::kIdle));
     auto receiptId = result[0]["id"].as<int64_t>();
 
@@ -317,7 +300,7 @@ drogon::Task<ReceiptSummary> ReceiptService::updateReceipt(int64_t userId, int64
   try { // rollback on every non-success exit -- see uploadReceipt
     auto current = co_await transaction->execSqlCoro(
         "SELECT kind, direction, total_cents, currency, merchant, store_name_raw, purchase_date::text AS purchase_date, "
-        "payment_method_id, tax_deductible, note, offsets_receipt_id, fx_rate_to_aud::float8 AS fx_rate_to_aud "
+        "payment_method_id, tax_deductible, note, fx_rate_to_aud::float8 AS fx_rate_to_aud "
         "FROM receipts WHERE id = $1 AND user_id = $2 FOR UPDATE",
         receiptId, userId);
     if (current.empty()) {
@@ -328,7 +311,7 @@ drogon::Task<ReceiptSummary> ReceiptService::updateReceipt(int64_t userId, int64
     bool markReviewed = false;
     applyReceiptPatch(r, body, markReviewed);
 
-    co_await validateReferences(transaction, userId, receiptId, r);
+    co_await validateReferences(transaction, userId, r);
     const bool isIncomeSide = rulesFor(r.kind).usesIncomeCategories;
     if (isIncomeSide != wasIncomeSide) {
       // Every category on the receipt's items, locked FOR SHARE so none can flip its is_income
@@ -353,10 +336,10 @@ drogon::Task<ReceiptSummary> ReceiptService::updateReceipt(int64_t userId, int64
     co_await transaction->execSqlCoro(
         "UPDATE receipts SET kind = $1, direction = $2, total_cents = $3, currency = $4, merchant = $5, "
         "store_name_raw = $6, purchase_date = $7::date, payment_method_id = $8, tax_deductible = $9, note = $10, "
-        "offsets_receipt_id = $11, fx_rate_to_aud = $12::float8, aud_equivalent_cents = $13, updated_at = now(), "
-        "reviewed_at = CASE WHEN $14 THEN now() ELSE reviewed_at END WHERE id = $15",
+        "fx_rate_to_aud = $11::float8, aud_equivalent_cents = $12, updated_at = now(), "
+        "reviewed_at = CASE WHEN $13 THEN now() ELSE reviewed_at END WHERE id = $14",
         r.kind, r.direction, r.totalCents, r.currency, r.merchant, r.storeNameRaw, r.purchaseDate, r.paymentMethodId,
-        r.taxDeductible, r.note, r.offsetsReceiptId, r.fxRateToAud, audEquivalent, markReviewed, receiptId);
+        r.taxDeductible, r.note, r.fxRateToAud, audEquivalent, markReviewed, receiptId);
 
     auto updated = co_await transaction->execSqlCoro(receiptSelect() + " WHERE id = $1", receiptId);
     auto summary = rowToSummary(updated[0]);

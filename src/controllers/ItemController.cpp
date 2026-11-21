@@ -24,8 +24,8 @@ nlohmann::json toJson(const Item &item) {
       {"unit_price_cents", nullable(item.unitPriceCents)},
       {"amount_cents", item.amountCents},
       {"category_id", nullable(item.categoryId)},
-      {"informational", item.informational},
       {"tag_ids", item.tagIds},
+      {"target_item_ids", item.targetItemIds},
   };
 }
 

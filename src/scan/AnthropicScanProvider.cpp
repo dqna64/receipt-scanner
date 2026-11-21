@@ -83,11 +83,12 @@ const std::string &systemPrompt() {
            "- A discount on one line reduces that line's amount; it is not an item of its own. A deal across "
            "several lines (such as \"buy 2 for $10\") is not a one-line discount, even when it prints under the "
            "last of them.\n"
-           "- Every other line that changes the amount paid is an item: a whole-transaction discount or voucher "
+           "- Every other line that changes the amount paid is an item, called an adjustment: a "
+           "whole-transaction discount or voucher "
            "(negative), a card, weekend or public holiday surcharge, a service, booking, delivery or shipping fee, "
-           "a tip, tax added on top of the prices, and cash rounding. Its category is the category of the items "
-           "it applies to (for shipping, the items shipped), not a category of its own such as fees or other; if "
-           "those items span several categories, the one with the largest amount.\n"
+           "a tip, tax added on top of the prices, and cash rounding. Its category is the one for the charge "
+           "itself (such as a fees, discounts or tax category), not the category of the items it applies to; "
+           "null if the list has none.\n"
            "- Lines that don't change the amount paid are not items: subtotal, total, tax already included in "
            "the prices, payment, change, and savings summaries that repeat discounts already taken off the "
            "lines.\n"
@@ -102,7 +103,10 @@ const std::string &systemPrompt() {
            kindNamesFor(false) + "; income categories for " + kindNamesFor(true) +
            "). Null if none fits.\n"
            "- tags: only from the given tag list, and only when one clearly applies. Usually empty.\n"
-           "- informational: false, unless a kind's rules below say otherwise.\n" +
+           "- applies_to: for an adjustment, the positions in this items list (the first item is 1) of the "
+           "items it was charged on or for: the dishes a surcharge was added to, the items shipped, the "
+           "products a deal or discount covers. When it applies to the whole transaction, every item that is "
+           "not itself an adjustment. Empty for every item that is not an adjustment.\n" +
            extraRules +
            "\nNever invent values that are not on the documents, apart from the currency default.";
   }();
@@ -185,7 +189,8 @@ nlohmann::json outputSchema(const ScanContext &context) {
   nlohmann::json item = {
       {"name", nullable({{"type", "string"}})},         {"quantity", nullable({{"type", "number"}})},
       {"unit_price", nullable({{"type", "number"}})},   {"amount", {{"type", "number"}}},
-      {"category", enumOrNull(categoriesFor(context))}, {"informational", {{"type", "boolean"}}},
+      {"category", enumOrNull(categoriesFor(context))},
+      {"applies_to", {{"type", "array"}, {"items", {{"type", "integer"}}}}},
   };
   if (!context.tags.empty()) {
     item["tags"] = {{"type", "array"}, {"items", {{"type", "string"}, {"enum", context.tags}}}};
@@ -285,7 +290,11 @@ ScannedItem toItem(const nlohmann::json &line) {
     item.unitPriceCents = toCents(*unitPrice);
   }
   item.category = optText(line, "category");
-  item.informational = line.at("informational").get<bool>();
+  for (const auto &position : line.at("applies_to")) {
+    if (position.is_number_integer() && position.get<int>() >= 1) {
+      item.appliesTo.push_back(position.get<int>());
+    }
+  }
   if (auto tags = line.find("tags"); tags != line.end()) {
     item.tags = tags->get<std::vector<std::string>>();
   }
@@ -422,9 +431,7 @@ ScanResult AnthropicScanProvider::parseResponse(const std::string &body, const S
 bool AnthropicScanProvider::itemsAddUp(const ScanResult &result) {
   int64_t sum = 0;
   for (const auto &item : result.items) {
-    if (!item.informational) {
-      sum += item.amountCents;
-    }
+    sum += item.amountCents;
   }
   return result.items.empty() || sum == result.totalCents;
 }

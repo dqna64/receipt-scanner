@@ -6,6 +6,7 @@ Daily record of work done. Newest day first. Companion to `.agent_dqna64/spec.md
 
 | Date | Session ID | Agent | Working Directory | Machine |
 |------|------------|-------|--------------------|---------|
+| 2026-11-21 | 8b057c0a-e952-481f-be88-b0b4145d94dc | Claude | /Users/me/receipt-scanner | (this machine) |
 | 2026-11-09 | 8b057c0a-e952-481f-be88-b0b4145d94dc | Claude | /Users/me/receipt-scanner | (this machine) |
 | 2026-11-08 | 8b057c0a-e952-481f-be88-b0b4145d94dc | Claude | /Users/me/receipt-scanner | (this machine) |
 | 2026-11-01 | 8b057c0a-e952-481f-be88-b0b4145d94dc | Claude | /Users/me/receipt-scanner | (this machine) |
@@ -24,9 +25,18 @@ Daily record of work done. Newest day first. Companion to `.agent_dqna64/spec.md
 
 A context-compaction continuation gets a NEW session id — the 2026-07-11 row continues the 2026-07-09 session. To resume the latest state, use the newest row.
 
+## 2026-11-21 (adjustments named in the prompt; build dir repaired)
+
+- Scanner prompt: the line that defines adjustments now names them ("an item, called an adjustment"), and `applies_to` says a whole-transaction adjustment applies to "every item that is not itself an adjustment" instead of "every other item". The worker already drops adjustment-to-adjustment targets (`scannedTargets`), so this aligns the model's raw output with the no-chain rule rather than changing what is stored. No golden case has two adjustments, so the golden run is a regression check only: item_targets 7/7, total 28/28, merchant 28/28, item_category 60/61 (Lime "Start fee" as fees & charges), items_found 68/72 (IMG_7773 merged three dishes once; 2/2 reruns clean, so variance). Cost about 2.8c + 0.3c.
+- `build/` had been reconfigured outside a session on 2026-11-15/17 (likely VS Code CMake Tools, `cmake.configureOnOpen`) as Ninja without the vcpkg toolchain, leaving no build.ninja. A `-DCMAKE_TOOLCHAIN_FILE` on an existing cache is ignored, so CMakeCache.txt and CMakeFiles/ were deleted and the hook's configure command re-run (Unix Makefiles; vcpkg_installed kept).
+- Decided (user): rename `receipts` to `transactions`, later but before Step 18 (plan TODO).
+
 ## 2026-11-09 (attribution rules settled)
 
 - Committed 845b13a (attribution spec, merge rules; not pushed). 31a: items.informational is cut in Step 13 (user). 32b: no same-side rule; an expense attributed to an income item reduces that income category in the attributed view (user). 28b dropped (user). The dev servers were stopped by Claude Code under memory pressure; containers stopped.
+- CI had been red since Step 11: 8abf259 hit GCC's -Wmissing-field-initializers on a ScannedItem designated initializer (fixed 752eb51 with default member initializers), e60d4cf died on a vcpkg CMake download 504, and the harness's category_same_as check compared std::string == json (fixed 9b88f2a). CI green on 9b88f2a (build, ASan/UBSan, Docker). Clang accepts both, so only CI catches them (16a).
+- Step 13 split into 13a (attribution backend) and 13b (review UI) (user 33b). 13a built: schema (items.user_id, item_attributions, composite FKs, self CHECK; informational and offsets_receipt_id gone), ItemService.replaceTargets with the link rules (locks the item and targets in id order), target_item_ids on item create/PATCH/responses, "fees" renamed "fees & charges" plus "discounts" and "tax", prompt and schema applies_to, worker position mapping that drops bad positions, harness applies_to/item_targets replacing category_same_as. 80/80 tests.
+- Golden: 7 adjustment cases relabelled (own category + applies_to; user to check, 33c). Full run: item_targets 7/7, item_category 62/63 (ZIPLOC bags household vs groceries), total 27/28: IMG_7797 read the USD expense instead of the AUD payment, then passed 1 of 2 reruns (variance, 24j). Cost ~2.8c.
 
 ## 2026-11-08 (Node installed; adjustments as items; unattributed reimbursements)
 

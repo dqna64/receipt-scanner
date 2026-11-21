@@ -1,13 +1,12 @@
 #pragma once
 
-#include "receipts/Kinds.h"
-
-#include <nlohmann/json.hpp>
-
 #include <cstdint>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <vector>
+
+#include "receipts/Kinds.h"
 
 // Request bodies -> validated structs for manual entry, receipt PATCH and item CRUD, plus the
 // transaction-kind rules that don't need the DB (spec Transaction kinds & stats rules). Checks
@@ -23,11 +22,10 @@ struct EditableReceipt {
   std::string currency = "AUD";
   std::optional<std::string> merchant;
   std::optional<std::string> storeNameRaw;
-  std::optional<std::string> purchaseDate; // nullopt on manual entry -> today in Australia/Sydney
+  std::optional<std::string> purchaseDate;  // nullopt on manual entry -> today in Australia/Sydney
   std::optional<int64_t> paymentMethodId;
   bool taxDeductible = false;
   std::optional<std::string> note;
-  std::optional<int64_t> offsetsReceiptId;
   std::optional<double> fxRateToAud;
 };
 
@@ -37,8 +35,9 @@ struct ItemInput {
   std::optional<int64_t> unitPriceCents;
   int64_t amountCents = 0;
   std::optional<int64_t> categoryId;
-  bool informational = false;
   std::vector<int64_t> tagIds;
+  // The items this one was incurred for (spec Item attribution)
+  std::vector<int64_t> targetItemIds;
 };
 
 struct ManualEntryInput {
@@ -62,12 +61,12 @@ void applyReceiptPatch(EditableReceipt &receipt, const nlohmann::json &body, boo
 
 // An item create body (also each element of manual entry's `items`). amount_cents is required.
 ItemInput parseNewItem(const nlohmann::json &body);
-// Same partial semantics as applyReceiptPatch; tagsGiven is set when "tag_ids" is present
-// (the tag set is replaced wholesale, never merged).
-void applyItemPatch(ItemInput &item, const nlohmann::json &body, bool &tagsGiven);
+// Same partial semantics as applyReceiptPatch; tagsGiven / targetsGiven are set when "tag_ids" /
+// "target_item_ids" are present (each set is replaced wholesale, never merged).
+void applyItemPatch(ItemInput &item, const nlohmann::json &body, bool &tagsGiven, bool &targetsGiven);
 
 // The DB-free rules on a fully merged receipt: kind/direction consistency, tax_deductible only
-// on purchases, offsets only from refund/reimbursement, fx rate only on non-AUD.
+// on purchases, fx rate only on non-AUD.
 void validateReceipt(const EditableReceipt &receipt);
 
 // Whether a category of that side may go on an item of a receipt of `kind` (KindRules::
@@ -77,4 +76,4 @@ bool categoryFitsKind(bool categoryIsIncome, const std::string &kind);
 // Computed once from the user-entered rate at entry/edit time, never recomputed live.
 std::optional<int64_t> audEquivalentCents(int64_t totalCents, const std::optional<double> &fxRateToAud);
 
-} // namespace receipt_scanner::receipts
+}  // namespace receipt_scanner::receipts

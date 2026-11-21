@@ -214,8 +214,22 @@ TEST_CASE("worker: extraction scan sends the full image set and writes fields + 
   bread.name = "bread";
   bread.amountCents = 2000;
   bread.category = "not-a-category";
+  // Positions count from 1. The worker keeps the ones that pass the attribution rules and drops
+  // the rest rather than failing the scan: itself, out of range, a repeat, and an item that
+  // applies to others itself.
+  ScannedItem surcharge;
+  surcharge.name = "surcharge";
+  surcharge.amountCents = 50;
+  surcharge.category = "fees & charges";
+  surcharge.appliesTo = {1, 2, 2, 3, 9};
+  ScannedItem deal;
+  deal.name = "deal";
+  deal.amountCents = -100;
+  deal.appliesTo = {3, 4};
   scanned.items.push_back(milk);
   scanned.items.push_back(bread);
+  scanned.items.push_back(surcharge);
+  scanned.items.push_back(deal);
   scanned.raw = nlohmann::json::object();
   scanned.raw["source"] = "test";
   FakeScanProvider provider(returning(scanned, &contexts));
@@ -258,11 +272,15 @@ TEST_CASE("worker: extraction scan sends the full image set and writes fields + 
 
     ItemService items(testDb());
     auto list = co_await items.list(userId, receiptId);
-    REQUIRE(list.size() == 2);
+    REQUIRE(list.size() == 4);
     auto groceries = co_await scalar("SELECT id FROM categories WHERE user_id = $1 AND name = 'groceries'", userId);
+    auto fees = co_await scalar("SELECT id FROM categories WHERE user_id = $1 AND name = 'fees & charges'", userId);
     CHECK(list[0].categoryId == groceries);
     CHECK(list[0].tagIds == std::vector<int64_t>{tag.id});
     CHECK_FALSE(list[1].categoryId.has_value());
+    CHECK(list[2].categoryId == fees);
+    CHECK(list[2].targetItemIds == std::vector<int64_t>{list[0].id, list[1].id});
+    CHECK(list[3].targetItemIds.empty());
   }());
 }
 

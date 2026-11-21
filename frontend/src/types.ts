@@ -18,7 +18,6 @@ export interface Receipt {
   note: string | null;
   source: string;
   payment_method_id: number | null;
-  offsets_receipt_id: number | null;
   fx_rate_to_aud: number | null;
   aud_equivalent_cents: number | null;
   proposed_at: string | null;

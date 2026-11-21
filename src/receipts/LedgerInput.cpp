@@ -39,7 +39,6 @@ void applyCommonReceiptFields(EditableReceipt &r, const nlohmann::json &body) {
   in::setIfPresent(body, "payment_method_id", r.paymentMethodId, in::nullableId);
   in::setIfPresent(body, "tax_deductible", r.taxDeductible, in::boolean);
   in::setIfPresent(body, "note", r.note, in::nullableString);
-  in::setIfPresent(body, "offsets_receipt_id", r.offsetsReceiptId, in::nullableId);
   in::setIfPresent(body, "fx_rate_to_aud", r.fxRateToAud, in::nullablePositiveNumber);
 }
 
@@ -50,14 +49,14 @@ void applyItemFields(ItemInput &item, const nlohmann::json &body) {
   in::setIfPresent(body, "unit_price_cents", item.unitPriceCents, in::nullableCents);
   in::setIfPresent(body, "amount_cents", item.amountCents, in::signedCents);
   in::setIfPresent(body, "category_id", item.categoryId, in::nullableId);
-  in::setIfPresent(body, "informational", item.informational, in::boolean);
   in::setIfPresent(body, "tag_ids", item.tagIds, in::idList);
+  in::setIfPresent(body, "target_item_ids", item.targetItemIds, in::idList);
 }
 
 // Shared by item create and patch, which accept the same keys.
 void rejectUnknownItemKeys(const nlohmann::json &body) {
-  in::rejectUnknownKeys(body, {"name", "quantity", "unit_price_cents", "amount_cents", "category_id", "informational",
-                               "tag_ids"});
+  in::rejectUnknownKeys(body, {"name", "quantity", "unit_price_cents", "amount_cents", "category_id", "tag_ids",
+                               "target_item_ids"});
 }
 
 } // namespace
@@ -65,8 +64,7 @@ void rejectUnknownItemKeys(const nlohmann::json &body) {
 ManualEntryInput parseManualEntry(const nlohmann::json &body) {
   in::requireObject(body);
   in::rejectUnknownKeys(body, {"kind", "direction", "total_cents", "currency", "merchant", "purchase_date",
-                               "payment_method_id", "tax_deductible", "note", "offsets_receipt_id", "fx_rate_to_aud",
-                               "category_id", "items"});
+                               "payment_method_id", "tax_deductible", "note", "fx_rate_to_aud", "category_id", "items"});
   if (!body.contains("total_cents")) {
     throw ValidationError("total_cents is required");
   }
@@ -104,8 +102,8 @@ ManualEntryInput parseManualEntry(const nlohmann::json &body) {
 void applyReceiptPatch(EditableReceipt &r, const nlohmann::json &body, bool &markReviewed) {
   in::requireObject(body);
   in::rejectUnknownKeys(body, {"kind", "direction", "total_cents", "currency", "merchant", "store_name_raw",
-                               "purchase_date", "payment_method_id", "tax_deductible", "note", "offsets_receipt_id",
-                               "fx_rate_to_aud", "reviewed"});
+                               "purchase_date", "payment_method_id", "tax_deductible", "note", "fx_rate_to_aud",
+                               "reviewed"});
 
   if (body.contains("kind")) {
     r.kind = parseKind(body["kind"]);
@@ -141,11 +139,12 @@ ItemInput parseNewItem(const nlohmann::json &body) {
   return item;
 }
 
-void applyItemPatch(ItemInput &item, const nlohmann::json &body, bool &tagsGiven) {
+void applyItemPatch(ItemInput &item, const nlohmann::json &body, bool &tagsGiven, bool &targetsGiven) {
   in::requireObject(body);
   rejectUnknownItemKeys(body);
   applyItemFields(item, body);
   tagsGiven = body.contains("tag_ids");
+  targetsGiven = body.contains("target_item_ids");
 }
 
 void validateReceipt(const EditableReceipt &r) {
@@ -155,9 +154,6 @@ void validateReceipt(const EditableReceipt &r) {
   }
   if (r.taxDeductible && !rules.allowsTaxDeductible) {
     throw ValidationError("tax_deductible is not allowed when kind is " + r.kind);
-  }
-  if (r.offsetsReceiptId && !rules.canOffset) {
-    throw ValidationError("offsets_receipt_id is not allowed when kind is " + r.kind);
   }
   if (r.fxRateToAud && r.currency == "AUD") {
     throw ValidationError("fx_rate_to_aud only applies to non-AUD currencies");

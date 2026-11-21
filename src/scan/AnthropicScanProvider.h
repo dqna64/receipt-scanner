@@ -46,7 +46,7 @@ public:
   // A 200 response body -> ScanResult. Throws ScanError for a refusal, a truncated reply, a reply
   // that isn't the schema's JSON, or a document the model reports as unreadable.
   static ScanResult parseResponse(const std::string &body, const ScanContext &context);
-  // True when the non-informational items, discounts included, add up exactly to the total, or
+  // True when the items, discounts included, add up exactly to the total, or
   // there are no items.
   static bool itemsAddUp(const ScanResult &result);
 

@@ -111,8 +111,15 @@ public:
 
   // nullopt if missing or not userId's.
   drogon::Task<std::optional<ReceiptSummary>> getReceipt(int64_t userId, int64_t receiptId);
-  // Newest first, offset-paginated.
-  drogon::Task<std::vector<ReceiptSummary>> listReceipts(int64_t userId, int limit, int offset);
+  // Which receipts listReceipts returns: all of them newest first; the review queue
+  // (in_review_queue: needs_review or an unreviewed failed scan) oldest first, so the queue is
+  // worked from the oldest capture; or the
+  // confirmed ones (is_confirmed) newest first, which are the ones another receipt's items may
+  // attribute to.
+  enum class ListFilter { All, ReviewQueue, Reviewed };
+  // Offset-paginated.
+  drogon::Task<std::vector<ReceiptSummary>> listReceipts(int64_t userId, int limit, int offset,
+                                                         ListFilter filter = ListFilter::All);
 
   // Throws ReceiptNotFoundError if receiptId isn't owned by userId (callers translate to a
   // 404, never a 403 -- spec API conventions, no existence leak).

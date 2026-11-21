@@ -1,11 +1,13 @@
 import { api, events } from './api';
 import { historyView } from './views/history';
 import { loginView } from './views/login';
+import { nextPending, pendingCount, queueView } from './views/queue';
+import { reviewView } from './views/review';
 import { settingsView } from './views/settings';
 import { uploadView } from './views/upload';
 
-// Hash router: #/upload, #/history, #/settings, #/login. Each view renders into #app and may
-// return a cleanup function (history stops polling).
+// Hash router: #/upload, #/history, #/review, #/receipts/:id, #/settings, #/login. Each view
+// renders into #app and may return a cleanup function (views that poll stop).
 type Cleanup = () => void;
 
 function byId<T extends HTMLElement>(id: string): T {
@@ -16,6 +18,7 @@ function byId<T extends HTMLElement>(id: string): T {
 
 const app = byId('app');
 const topbar = byId('topbar');
+const reviewBadge = byId('review-count');
 let cleanup: Cleanup | null = null;
 let justUploaded: number[] = [];
 
@@ -27,8 +30,22 @@ const routes: Record<string, () => Cleanup | void> = {
     justUploaded = [];
     return historyView(app, { highlight });
   },
+  '/review': () => queueView(app),
   '/settings': () => settingsView(app),
 };
+
+// After "mark reviewed": straight on to the oldest receipt still waiting, or back to the queue.
+async function reviewNext(): Promise<void> {
+  const next = await nextPending().catch(() => null);
+  go(next ? `/receipts/${next.id}` : '/review');
+}
+
+function receiptRoute(path: string): (() => Cleanup) | null {
+  const match = /^\/receipts\/(\d+)$/.exec(path);
+  if (!match) return null;
+  const id = Number(match[1]);
+  return () => reviewView(app, { id, onReviewed: reviewNext, onDeleted: () => go('/review') });
+}
 
 function go(path: string): void {
   if (location.hash === `#${path}`) route();
@@ -38,12 +55,16 @@ function go(path: string): void {
 function route(): void {
   cleanup?.();
   const path = location.hash.slice(1) || '/upload';
-  const view = routes[path] ?? routes['/upload']!;
+  const view = receiptRoute(path) ?? routes[path] ?? routes['/upload']!;
   topbar.hidden = path === '/login';
+  app.classList.toggle('wide', path.startsWith('/receipts/'));
   for (const link of topbar.querySelectorAll('a')) {
     link.classList.toggle('active', link.getAttribute('href') === `#${path}`);
   }
   cleanup = view() || null;
+  if (path !== '/login') {
+    pendingCount().then((count) => (reviewBadge.textContent = count)).catch(() => {});
+  }
 }
 
 events.addEventListener('unauthorized', () => {

@@ -482,11 +482,33 @@ TEST_CASE("patch: editing keeps a reviewed receipt reviewed; reviewed=true confi
     auto pendingId = pending[0]["id"].as<int64_t>();
     auto beforeReview = co_await service.getReceipt(userId, pendingId);
     CHECK(beforeReview->needsReview);
+    // A scan that failed before anyone reviewed it: nothing proposed, but it is in the queue too.
+    auto failed = co_await testDb()->execSqlCoro(
+        "INSERT INTO receipts (user_id, kind, direction, source, scan_state) "
+        "VALUES ($1, 'purchase', 'outflow', 'scanned', 'scan_failed') RETURNING id",
+        userId);
+    auto failedId = failed[0]["id"].as<int64_t>();
+    using ListFilter = ReceiptService::ListFilter;
+    auto queue = co_await service.listReceipts(userId, 50, 0, ListFilter::ReviewQueue);
+    REQUIRE(queue.size() == 2);
+    CHECK(queue[0].id == pendingId);
+    CHECK(queue[1].id == failedId);
+    CHECK_FALSE(queue[1].needsReview);
 
     auto review = body(R"({"reviewed": true})");
     auto reviewed = co_await service.updateReceipt(userId, pendingId, review);
     CHECK_FALSE(reviewed.needsReview);
     CHECK(reviewed.isConfirmed);
+    // Entered by hand and reviewed, the failed scan leaves the queue even though its scan_state
+    // stays scan_failed.
+    auto enteredByHand = body(R"({"merchant": "Bakery", "total_cents": 650, "reviewed": true})");
+    co_await service.updateReceipt(userId, failedId, enteredByHand);
+    auto emptied = co_await service.listReceipts(userId, 50, 0, ListFilter::ReviewQueue);
+    CHECK(emptied.empty());
+    auto confirmed = co_await service.listReceipts(userId, 50, 0, ListFilter::Reviewed);
+    REQUIRE(confirmed.size() == 3);
+    CHECK(confirmed[0].id == failedId);
+    CHECK(confirmed[1].id == pendingId);
 
     auto unreview = body(R"({"reviewed": false})");
     auto rejected = co_await throws<ValidationError>(service.updateReceipt(userId, pendingId, unreview));

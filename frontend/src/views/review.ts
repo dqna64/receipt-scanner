@@ -1,0 +1,481 @@
+import { api } from '../api';
+import { centsText, formatMoney, h, messageOf, parseCents } from '../dom';
+import { loadRefData, type RefData } from '../refdata';
+import { isBusy, statusOf } from '../status';
+import type { ImageRef, Item, Kind, KindRules, Receipt } from '../types';
+import { uploadAsOne } from '../upload-flow';
+
+const POLL_MS = 2500;
+
+// One item row being edited. `key` names it before it has an id; `saved` is the server's
+// version (null for a new row), so a save sends only what changed.
+interface DraftItem {
+  key: number;
+  saved: Item | null;
+  name: string;
+  amount: string; // as typed, e.g. "-2.50"
+  quantity: string;
+  categoryId: number | null;
+  tagIds: number[];
+  targetKeys: number[]; // targets on this receipt, by row key
+  foreignTargetIds: number[]; // targets on other receipts, kept as they are
+  deleted: boolean;
+}
+
+interface ReceiptDraft {
+  kind: Kind;
+  direction: 'inflow' | 'outflow';
+  merchant: string;
+  date: string;
+  total: string;
+  currency: string;
+  fxRate: string;
+  paymentMethodId: number | null;
+  taxDeductible: boolean;
+  note: string;
+}
+
+// The review screen for one receipt (spec Review): its photos beside its fields and items, with
+// item categories, tags and attribution targets, a warning when the items don't add up to the
+// total, and save / mark reviewed / delete. While the receipt is being scanned it shows the photos
+// and polls. onReviewed runs after "mark reviewed"; onDeleted after a delete. Returns a cleanup
+// function that stops polling.
+export function reviewView(
+  container: HTMLElement,
+  { id, onReviewed, onDeleted }: { id: number; onReviewed: () => void; onDeleted: () => void },
+): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let ref: RefData | null = null;
+  const error = h('p', { class: 'error', role: 'alert' });
+  const body = h('div', {}, h('p', { class: 'muted' }, 'Loading…'));
+  container.replaceChildren(
+    h('section', { class: 'stack' }, h('a', { href: '#/review', class: 'small' }, 'Back to the review queue'), error, body));
+
+  async function load(): Promise<void> {
+    try {
+      ref ??= await loadRefData();
+      const [receipt, items, images] = await Promise.all([
+        api<Receipt>(`/receipts/${id}`),
+        api<Item[]>(`/receipts/${id}/items`),
+        api<ImageRef[]>(`/receipts/${id}/images`),
+      ]);
+      if (stopped) return;
+      error.textContent = '';
+      if (isBusy(receipt)) {
+        body.replaceChildren(busyView(receipt, images));
+        timer = setTimeout(load, POLL_MS);
+        return;
+      }
+      body.replaceChildren(editor(receipt, items, images, ref));
+    } catch (e) {
+      error.textContent = messageOf(e);
+    }
+  }
+
+  function busyView(receipt: Receipt, images: ImageRef[]): HTMLElement {
+    return h('div', { class: 'review' },
+      photos(images),
+      h('div', { class: 'card stack' },
+        h('span', { class: `badge ${statusOf(receipt).tone}` }, statusOf(receipt).label),
+        h('p', { class: 'muted' }, 'The scanner is reading this receipt. This page fills in when it is done.')));
+  }
+
+  function photos(images: ImageRef[]): HTMLElement {
+    const note = h('span', { class: 'muted small', role: 'status' });
+    const picker = h('input', { type: 'file', accept: 'image/*,.heic,.heif', multiple: true, hidden: true });
+    picker.addEventListener('change', async () => {
+      const files = [...(picker.files ?? [])];
+      picker.value = '';
+      if (!files.length) return;
+      try {
+        await uploadAsOne(files, { receiptId: id, onProgress: (t) => (note.textContent = t) });
+        void load();
+      } catch (e) {
+        note.textContent = messageOf(e);
+      }
+    });
+    return h('div', { class: 'photos' },
+      images.length
+        ? images.map((image) => h('a', { href: `/api/v1/images/${image.id}`, target: '_blank' },
+            h('img', { src: `/api/v1/images/${image.id}`, alt: 'Receipt photo', loading: 'lazy' })))
+        : h('p', { class: 'muted' }, 'No photo.'),
+      h('div', { class: 'line' }, note, h('button', { class: 'link', onclick: () => picker.click() }, 'Add photo'), picker));
+  }
+
+  function editor(receipt: Receipt, items: Item[], images: ImageRef[], ref: RefData): HTMLElement {
+    const rulesOf = (kind: Kind): KindRules => ref.kinds.find((k) => k.name === kind) ?? ref.kinds[0]!;
+    const draft: ReceiptDraft = {
+      kind: receipt.kind,
+      direction: receipt.direction,
+      merchant: receipt.merchant ?? '',
+      date: receipt.purchase_date ?? '',
+      total: centsText(receipt.total_cents),
+      currency: receipt.currency,
+      fxRate: receipt.fx_rate_to_aud?.toString() ?? '',
+      paymentMethodId: receipt.payment_method_id,
+      taxDeductible: receipt.tax_deductible,
+      note: receipt.note ?? '',
+    };
+
+    let nextKey = 1;
+    let rows: DraftItem[] = items.map((item) => ({
+      key: nextKey++,
+      saved: item,
+      name: item.name ?? '',
+      amount: centsText(item.amount_cents),
+      quantity: item.quantity?.toString() ?? '',
+      categoryId: item.category_id,
+      tagIds: [...item.tag_ids],
+      targetKeys: [],
+      foreignTargetIds: [],
+      deleted: false,
+    }));
+    const keyOfId = new Map(rows.map((row) => [row.saved!.id, row.key]));
+    for (const row of rows) {
+      for (const target of row.saved!.target_item_ids) {
+        const key = keyOfId.get(target);
+        if (key) row.targetKeys.push(key);
+        else row.foreignTargetIds.push(target);
+      }
+    }
+    const live = (): DraftItem[] => rows.filter((row) => !row.deleted);
+    const rowByKey = (key: number): DraftItem | undefined => live().find((row) => row.key === key);
+
+    const fields = h('div', { class: 'stack' });
+    const itemList = h('ul', { class: 'items' });
+    const sum = h('p', { class: 'small', role: 'status' });
+    const status = h('p', { class: 'muted small', role: 'status' });
+
+    // ---- receipt fields ----
+
+    function input(value: string, onInput: (v: string) => void, props: Record<string, unknown> = {}): HTMLInputElement {
+      const el = h('input', { value, ...props });
+      el.addEventListener('input', () => { onInput(el.value); updateSum(); });
+      return el;
+    }
+
+    function select<T>(options: [T, string][], value: T, onChange: (v: T) => void): HTMLSelectElement {
+      const el = h('select', {}, options.map(([v, label], i) => h('option', { value: i, selected: v === value }, label)));
+      el.addEventListener('change', () => onChange(options[el.selectedIndex]![0]));
+      return el;
+    }
+
+    function renderFields(): void {
+      const rules = rulesOf(draft.kind);
+      const income = draft.kind === 'income';
+      const kindSelect = select(ref.kinds.map((k): [Kind, string] => [k.name, k.name]), draft.kind, (kind) => {
+        const sideChanged = rulesOf(kind).uses_income_categories !== rules.uses_income_categories;
+        draft.kind = kind;
+        draft.direction = rulesOf(kind).canonical_direction ?? draft.direction;
+        if (sideChanged) for (const row of rows) row.categoryId = null;
+        renderFields();
+        renderItems();
+      });
+      const payment = select<number | null>(
+        [[null, 'Not set'], ...ref.paymentMethods.map((m): [number, string] => [m.id, m.name])],
+        draft.paymentMethodId, (v) => (draft.paymentMethodId = v));
+      const tax = h('input', { type: 'checkbox', checked: draft.taxDeductible });
+      tax.addEventListener('change', () => (draft.taxDeductible = tax.checked));
+      const note = h('textarea', { rows: 2 });
+      note.value = draft.note;
+      note.addEventListener('input', () => (draft.note = note.value));
+      const isAud = (): boolean => draft.currency.trim().toUpperCase() === 'AUD';
+      const fxRate = h('label', { hidden: isAud() }, 'AUD per 1 unit (optional)',
+        input(draft.fxRate, (v) => (draft.fxRate = v), { inputmode: 'decimal' }));
+      const currency = input(draft.currency, (v) => {
+        draft.currency = v;
+        fxRate.hidden = isAud();
+      }, { maxlength: 3, autocapitalize: 'characters', class: 'currency' });
+
+      fields.replaceChildren(
+        h('div', { class: 'row' },
+          h('label', {}, 'Kind', kindSelect),
+          rules.canonical_direction === null && h('label', {}, 'Direction',
+            select<'inflow' | 'outflow'>([['outflow', 'Money out'], ['inflow', 'Money in']], draft.direction,
+              (v) => (draft.direction = v)))),
+        h('label', {}, income ? 'Employer' : 'Merchant',
+          input(draft.merchant, (v) => (draft.merchant = v), { autocomplete: 'off' }),
+          receipt.store_name_raw && receipt.store_name_raw !== draft.merchant &&
+            h('span', { class: 'muted small' }, `Printed as “${receipt.store_name_raw}”`)),
+        h('div', { class: 'row' },
+          h('label', {}, income ? 'Pay date' : 'Date', input(draft.date, (v) => (draft.date = v), { type: 'date' })),
+          h('label', {}, income ? 'Net pay' : 'Total',
+            input(draft.total, (v) => (draft.total = v), { inputmode: 'decimal', class: 'money' })),
+          h('label', {}, 'Currency', currency)),
+        fxRate,
+        h('div', { class: 'row' },
+          h('label', {}, 'Paid with', payment),
+          rules.allows_tax_deductible && h('label', { class: 'check' }, tax, 'Tax deductible')),
+        h('label', {}, 'Note', note));
+    }
+
+    // ---- items ----
+
+    function categoryOptions(row: DraftItem): [number | null, string][] {
+      const income = rulesOf(draft.kind).uses_income_categories;
+      const fitting = ref.categories.filter((c) => c.is_income === income || c.id === row.categoryId);
+      fitting.sort((a, b) => a.name.localeCompare(b.name));
+      return [[null, 'Uncategorized'], ...fitting.map((c): [number, string] => [c.id, c.name])];
+    }
+
+    function targetLabel(row: DraftItem): string | false {
+      const names = row.targetKeys.map((key) => rowByKey(key)?.name || 'an item');
+      if (row.foreignTargetIds.length) {
+        names.push(`${row.foreignTargetIds.length} item(s) on other receipts`);
+      }
+      return names.length > 0 && `For: ${names.join(', ')}`;
+    }
+
+    function itemRow(row: DraftItem): HTMLLIElement {
+      const name = input(row.name, (v) => (row.name = v), { placeholder: 'Item', 'aria-label': 'Item name' });
+      const amount = input(row.amount, (v) => (row.amount = v),
+        { inputmode: 'decimal', class: 'money', 'aria-label': 'Amount' });
+      const category = select(categoryOptions(row), row.categoryId, (v) => (row.categoryId = v));
+      category.setAttribute('aria-label', 'Category');
+      const tags = ref.tags.length > 0 && h('details', {},
+        h('summary', { class: 'small muted' }, row.tagIds.length ? `Tags (${row.tagIds.length})` : 'Tags'),
+        ref.tags.map((tag) => {
+          const box = h('input', { type: 'checkbox', checked: row.tagIds.includes(tag.id) });
+          box.addEventListener('change', () => {
+            row.tagIds = box.checked ? [...row.tagIds, tag.id] : row.tagIds.filter((t) => t !== tag.id);
+          });
+          return h('label', { class: 'check' }, box, tag.name);
+        }));
+      return h('li', { class: 'item' },
+        h('div', { class: 'row' }, name, amount),
+        h('div', { class: 'row' },
+          category,
+          h('button', { class: 'link', type: 'button', onclick: () => pickTargets(row) }, 'For…'),
+          h('button', { class: 'link danger', type: 'button', 'aria-label': 'Remove item', onclick: () => removeRow(row) },
+            'Remove')),
+        targetLabel(row) && h('p', { class: 'muted small' }, targetLabel(row)),
+        tags);
+    }
+
+    function renderItems(): void {
+      itemList.replaceChildren(...live().map(itemRow));
+      if (!live().length) itemList.replaceChildren(h('li', { class: 'muted small' }, 'No items.'));
+      updateSum();
+    }
+
+    function removeRow(row: DraftItem): void {
+      if (row.saved) row.deleted = true;
+      else rows = rows.filter((r) => r !== row);
+      for (const other of rows) other.targetKeys = other.targetKeys.filter((key) => key !== row.key);
+      renderItems();
+    }
+
+    function addRow(): void {
+      rows.push({ key: nextKey++, saved: null, name: '', amount: '', quantity: '', categoryId: null, tagIds: [],
+                  targetKeys: [], foreignTargetIds: [], deleted: false });
+      renderItems();
+      itemList.querySelector<HTMLInputElement>('li:last-child input')?.focus();
+    }
+
+    // The attribution picker for this receipt's own items (spec Item attribution): a target has a
+    // positive amount and no targets of its own, and an item that is a target can't have targets.
+    function pickTargets(row: DraftItem): void {
+      const dialog = h('dialog', { class: 'dialog' });
+      const done = (): void => { dialog.close(); dialog.remove(); };
+      const isTarget = live().some((other) => other.targetKeys.includes(row.key));
+      const candidates = live().filter((other) => other !== row && (parseCents(other.amount) ?? 0) > 0 &&
+                                                  other.targetKeys.length === 0 && other.foreignTargetIds.length === 0);
+      const boxes = candidates.map((other) => [other, h('input', { type: 'checkbox', checked: row.targetKeys.includes(other.key) })] as const);
+      dialog.append(
+        h('h2', {}, `What was “${row.name || 'this item'}” for?`),
+        isTarget
+          ? h('p', {}, 'Another item is attributed to this one, so this one can’t be attributed to others.')
+          : h('div', { class: 'stack' },
+              h('p', { class: 'muted small' },
+                'Pick the items this charge, discount or payment was for. Its amount is shared across them in the ' +
+                'attributed view of spending.'),
+              candidates.length
+                ? boxes.map(([other, box]) => h('label', { class: 'check' }, box,
+                    `${other.name || 'Unnamed'} (${formatMoney(parseCents(other.amount) ?? 0, draft.currency)})`))
+                : h('p', { class: 'muted' }, 'No other item on this receipt can be picked.'),
+              h('button', { type: 'button', class: 'link', onclick: () => boxes.forEach(([, box]) => (box.checked = true)) },
+                'Select all')),
+        h('div', { class: 'actions' },
+          h('button', { type: 'button', onclick: done }, 'Cancel'),
+          !isTarget && h('button', { type: 'button', class: 'primary', onclick: () => {
+            row.targetKeys = boxes.filter(([, box]) => box.checked).map(([other]) => other.key);
+            done();
+            renderItems();
+          } }, 'Done')));
+      document.body.append(dialog);
+      dialog.showModal();
+    }
+
+    function updateSum(): void {
+      const total = parseCents(draft.total);
+      const amounts = live().map((row) => parseCents(row.amount));
+      if (total === null || amounts.some((a) => a === null) || !amounts.length) {
+        sum.textContent = '';
+        return;
+      }
+      const itemsTotal = amounts.reduce<number>((a, b) => a + (b ?? 0), 0);
+      const currency = draft.currency.trim().toUpperCase() || 'AUD';
+      const off = itemsTotal !== total;
+      sum.className = `small ${off ? 'warn' : 'muted'}`;
+      sum.textContent = off
+        ? `Items add up to ${formatMoney(itemsTotal, currency)}, but the total is ${formatMoney(total, currency)} ` +
+          `(${formatMoney(itemsTotal - total, currency)} out).`
+        : `Items add up to the total.`;
+    }
+
+    // ---- saving ----
+
+    function amountOf(text: string, what: string): number {
+      const cents = parseCents(text);
+      if (cents === null) throw new Error(`${what} is not an amount: “${text}”.`);
+      return cents;
+    }
+
+    function receiptChanges(): Record<string, unknown> {
+      const changes: Record<string, unknown> = {};
+      const set = (key: string, value: unknown, was: unknown): void => { if (value !== was) changes[key] = value; };
+      const currency = draft.currency.trim().toUpperCase();
+      const fx = currency === 'AUD' || draft.fxRate.trim() === '' ? null : Number(draft.fxRate);
+      if (fx !== null && !(fx > 0)) throw new Error('The AUD rate must be a positive number.');
+      set('kind', draft.kind, receipt.kind);
+      if (rulesOf(draft.kind).canonical_direction === null) set('direction', draft.direction, receipt.direction);
+      set('merchant', draft.merchant.trim() || null, receipt.merchant);
+      set('purchase_date', draft.date || null, receipt.purchase_date);
+      set('total_cents', amountOf(draft.total, 'The total'), receipt.total_cents);
+      set('currency', currency, receipt.currency);
+      set('fx_rate_to_aud', fx, receipt.fx_rate_to_aud);
+      set('payment_method_id', draft.paymentMethodId, receipt.payment_method_id);
+      set('tax_deductible', rulesOf(draft.kind).allows_tax_deductible && draft.taxDeductible, receipt.tax_deductible);
+      set('note', draft.note.trim() || null, receipt.note);
+      return changes;
+    }
+
+    function itemChanges(row: DraftItem): Record<string, unknown> {
+      const quantity = row.quantity.trim() === '' ? null : Number(row.quantity);
+      const next: Record<string, unknown> = {
+        name: row.name.trim() || null,
+        amount_cents: amountOf(row.amount, `The amount of “${row.name || 'an item'}”`),
+        quantity: quantity !== null && Number.isFinite(quantity) ? quantity : null,
+        category_id: row.categoryId,
+        tag_ids: [...row.tagIds].sort((a, b) => a - b),
+      };
+      if (!row.saved) return next;
+      const was: Record<string, unknown> = {
+        name: row.saved.name, amount_cents: row.saved.amount_cents, quantity: row.saved.quantity,
+        category_id: row.saved.category_id, tag_ids: [...row.saved.tag_ids].sort((a, b) => a - b),
+      };
+      return Object.fromEntries(Object.entries(next).filter(([key, value]) =>
+        JSON.stringify(value) !== JSON.stringify(was[key])));
+    }
+
+    // Saves in an order the server's rules accept: the receipt first (a kind change decides which
+    // categories fit), then deletions, new rows, field edits, and last the targets, which may
+    // name rows that only now have ids. Rows whose targets are cleared go before rows that gain
+    // them, so an item can stop having targets before it becomes one.
+    async function save(markReviewed: boolean): Promise<void> {
+      const receiptBody = receiptChanges();
+      const itemBodies = new Map(live().map((row) => [row, itemChanges(row)]));
+      setBusy(true, 'Saving…');
+      try {
+        if (Object.keys(receiptBody).length) {
+          await api(`/receipts/${id}`, { method: 'PATCH', json: receiptBody });
+        }
+        for (const row of rows.filter((r) => r.deleted && r.saved)) {
+          await api(`/receipts/${id}/items/${row.saved!.id}`, { method: 'DELETE' });
+        }
+        rows = live();
+        for (const row of rows) {
+          const changes = itemBodies.get(row)!;
+          if (!row.saved) {
+            row.saved = await api<Item>(`/receipts/${id}/items`, { method: 'POST', json: changes });
+          } else if (Object.keys(changes).length) {
+            row.saved = await api<Item>(`/receipts/${id}/items/${row.saved.id}`, { method: 'PATCH', json: changes });
+          }
+        }
+        const idOfKey = new Map(rows.map((row) => [row.key, row.saved!.id]));
+        const wanted = (row: DraftItem): number[] =>
+          [...row.targetKeys.map((key) => idOfKey.get(key)!), ...row.foreignTargetIds].sort((a, b) => a - b);
+        const changed = rows.filter((row) => JSON.stringify(wanted(row)) !== JSON.stringify(row.saved!.target_item_ids));
+        changed.sort((a, b) => wanted(a).length - wanted(b).length);
+        for (const row of changed) {
+          row.saved = await api<Item>(`/receipts/${id}/items/${row.saved!.id}`,
+            { method: 'PATCH', json: { target_item_ids: wanted(row) } });
+        }
+        if (markReviewed) {
+          await api(`/receipts/${id}`, { method: 'PATCH', json: { reviewed: true } });
+          onReviewed();
+          return;
+        }
+        await load();
+      } catch (e) {
+        // Whatever was saved before the failure stays saved; reloading would lose the rest of the
+        // user's edits, so keep the form as it is.
+        setBusy(false, '');
+        error.textContent = messageOf(e);
+      }
+    }
+
+    async function remove(): Promise<void> {
+      if (!confirm('Delete this receipt, its photos and its items? This can’t be undone.')) return;
+      setBusy(true, 'Deleting…');
+      try {
+        await api(`/receipts/${id}`, { method: 'DELETE' });
+        onDeleted();
+      } catch (e) {
+        setBusy(false, '');
+        error.textContent = messageOf(e);
+      }
+    }
+
+    async function retry(): Promise<void> {
+      try {
+        await api(`/receipts/${id}/retry-scan`, { method: 'POST' });
+        void load();
+      } catch (e) {
+        error.textContent = messageOf(e);
+      }
+    }
+
+    const confirmed = receipt.is_confirmed && !receipt.needs_review;
+    const buttons = [
+      h('button', { type: 'button', class: 'link danger', onclick: remove }, 'Delete'),
+      h('button', { type: 'button', onclick: () => save(false).catch((e) => (error.textContent = messageOf(e))) },
+        'Save'),
+      !confirmed && h('button', { type: 'button', class: 'primary',
+                                  onclick: () => save(true).catch((e) => (error.textContent = messageOf(e))) },
+        'Save and mark reviewed'),
+    ].filter((b): b is HTMLButtonElement => b !== false);
+
+    function setBusy(busy: boolean, text: string): void {
+      for (const button of buttons) button.disabled = busy;
+      status.textContent = text;
+    }
+
+    renderFields();
+    renderItems();
+    const state = statusOf(receipt);
+    return h('div', { class: 'review' },
+      photos(images),
+      h('form', { class: 'stack', onsubmit: (e: Event) => e.preventDefault() },
+        h('div', { class: 'line' },
+          h('h1', {}, receipt.merchant || receipt.store_name_raw || 'Receipt'),
+          h('span', { class: `badge ${state.tone}` }, state.label)),
+        receipt.scan_state === 'scan_failed' && h('div', { class: 'card warn-card' },
+          h('p', {}, 'The scan failed. Enter the details from the photo yourself, or try the scan again.'),
+          h('button', { type: 'button', onclick: retry }, 'Retry scan')),
+        h('div', { class: 'card' }, fields),
+        h('div', { class: 'card stack' },
+          h('div', { class: 'line' }, h('h2', {}, 'Items'),
+            h('button', { type: 'button', class: 'link', onclick: addRow }, 'Add item')),
+          itemList,
+          sum),
+        h('div', { class: 'actions-bar' }, status, ...buttons)));
+  }
+
+  void load();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}

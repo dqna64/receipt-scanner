@@ -251,7 +251,12 @@ CREATE VIEW v_receipt_state AS
 SELECT
   r.*,
   (r.proposed_at IS NOT NULL AND (r.reviewed_at IS NULL OR r.proposed_at > r.reviewed_at)) AS needs_review,
-  (r.reviewed_at IS NOT NULL AND (r.proposed_at IS NULL OR r.reviewed_at >= r.proposed_at)) AS is_confirmed
+  (r.reviewed_at IS NOT NULL AND (r.proposed_at IS NULL OR r.reviewed_at >= r.proposed_at)) AS is_confirmed,
+  -- The review queue: needs_review, plus a scan that failed before anyone reviewed the row (it
+  -- has nothing proposed, but someone has to retry it, enter it by hand or delete it). A
+  -- reviewed row whose verify-rescan failed stays out: its confirmed values still stand.
+  ((r.proposed_at IS NOT NULL AND (r.reviewed_at IS NULL OR r.proposed_at > r.reviewed_at))
+   OR (r.scan_state = 'scan_failed' AND r.reviewed_at IS NULL)) AS in_review_queue
 FROM receipts r;
 
 -- Receipt-level spend membership (monthly trend, tax-FY total, reconciliation inputs --

@@ -38,3 +38,23 @@ export function formatMoney(cents: number, currency: string): string {
     return `${(cents / 100).toFixed(2)} ${currency}`;
   }
 }
+
+// Cents -> the text a money input shows ("-2.50"), without currency symbols or grouping.
+export function centsText(cents: number): string {
+  const sign = cents < 0 ? '-' : '';
+  const abs = Math.abs(cents);
+  return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, '0')}`;
+}
+
+// A typed amount ("12", "12.5", "-3.40", "$1,234.56") -> integer cents, or null if it isn't one.
+export function parseCents(text: string): number | null {
+  const cleaned = text.replace(/[$,\s]/g, '');
+  const match = /^(-?)(\d*)(?:\.(\d{0,2}))?$/.exec(cleaned);
+  if (!match || (match[2] === '' && !match[3])) return null;
+  const cents = Number(match[2] || '0') * 100 + Number((match[3] ?? '').padEnd(2, '0'));
+  return match[1] ? -cents : cents;
+}
+
+export function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

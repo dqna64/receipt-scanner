@@ -1,15 +1,11 @@
 import { api } from '../api';
-import { formatMoney, h } from '../dom';
+import { formatMoney, h, messageOf } from '../dom';
 import { isBusy, statusOf, TRACE } from '../status';
 import type { Receipt } from '../types';
 import { uploadAsOne } from '../upload-flow';
 
 const PAGE = 50;
 const POLL_MS = 2500;
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 // All transactions, newest first, with the live status trace. Polls while any shown receipt is
 // still uploaded/scanning. `highlight` holds ids just uploaded. Returns a cleanup function that
@@ -85,7 +81,7 @@ export function historyView(container: HTMLElement, { highlight = [] }: { highli
     const title = receipt.merchant || receipt.store_name_raw || (isBusy(receipt) ? 'Reading receipt…' : 'Unknown');
     return h('li', { class: `receipt ${highlight.includes(receipt.id) ? 'new' : ''}` },
       h('div', { class: 'line' },
-        h('strong', {}, title),
+        h('a', { class: 'title', href: `#/receipts/${receipt.id}` }, h('strong', {}, title)),
         h('span', { class: 'amount' }, receipt.total_cents || !isBusy(receipt)
           ? formatMoney(receipt.total_cents, receipt.currency) : '')),
       h('div', { class: 'line muted small' },

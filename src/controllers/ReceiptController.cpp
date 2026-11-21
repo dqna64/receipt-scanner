@@ -174,7 +174,18 @@ drogon::Task<> ReceiptController::list(drogon::HttpRequestPtr req,
   }
 
   ReceiptService service(drogon::app().getDbClient(), receipts::imageStore(), receipts::imageNormalizer());
-  auto result = co_await service.listReceipts(currentUserId(req), limit, offset);
+  using ListFilter = ReceiptService::ListFilter;
+  const auto &state = req->getParameter("state");
+  auto filter = ListFilter::All;
+  if (state == "review_queue") {
+    filter = ListFilter::ReviewQueue;
+  } else if (state == "reviewed") {
+    filter = ListFilter::Reviewed;
+  } else if (!state.empty()) {
+    callback(errorResponse(drogon::k400BadRequest, "invalid_state", "state must be review_queue or reviewed"));
+    co_return;
+  }
+  auto result = co_await service.listReceipts(currentUserId(req), limit, offset, filter);
   nlohmann::json arr = nlohmann::json::array();
   for (const auto &r : result) {
     arr.push_back(toJson(r));

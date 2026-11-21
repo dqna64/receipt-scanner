@@ -40,3 +40,47 @@ export interface ErrorBody {
 export interface ScannerNotes {
   scanner_notes: string;
 }
+
+// GET /receipts/:id/items (ItemController toJson). Amounts are signed integer cents.
+export interface Item {
+  id: number;
+  receipt_id: number;
+  name: string | null;
+  quantity: number | null;
+  unit_price_cents: number | null;
+  amount_cents: number;
+  category_id: number | null;
+  tag_ids: number[];
+  target_item_ids: number[]; // the items this one was incurred for, ascending
+}
+
+export interface Category {
+  id: number;
+  name: string;
+  is_income: boolean;
+}
+
+export interface Tag {
+  id: number;
+  name: string;
+}
+
+export interface PaymentMethod {
+  id: number;
+  name: string;
+  stored_value: boolean;
+}
+
+// GET /kinds: the server's kind rules (Kinds.h), so the client keeps no copy.
+export interface KindRules {
+  name: Kind;
+  canonical_direction: 'inflow' | 'outflow' | null; // null: either way (transfer)
+  allows_tax_deductible: boolean;
+  uses_income_categories: boolean;
+}
+
+// GET /receipts/:id/images
+export interface ImageRef {
+  id: number;
+  created_at: string;
+}

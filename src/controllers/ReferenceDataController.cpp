@@ -1,6 +1,7 @@
 #include "ReferenceDataController.h"
 
 #include "controllers/Responses.h"
+#include "receipts/Kinds.h"
 #include "receipts/ReferenceDataService.h"
 
 #include <drogon/drogon.h>
@@ -200,6 +201,21 @@ drogon::Task<> ReferenceDataController::setScannerNotes(drogon::HttpRequestPtr r
   } catch (...) {
     sendError(callback);
   }
+}
+
+// ---- kinds ----
+
+drogon::Task<> ReferenceDataController::listKinds(drogon::HttpRequestPtr, Callback callback) {
+  nlohmann::json arr = nlohmann::json::array();
+  for (const auto &rules : receipts::kKinds) {
+    arr.push_back({{"name", rules.name},
+                   {"canonical_direction", rules.canonicalDirection ? nlohmann::json(*rules.canonicalDirection)
+                                                                    : nlohmann::json(nullptr)},
+                   {"allows_tax_deductible", rules.allowsTaxDeductible},
+                   {"uses_income_categories", rules.usesIncomeCategories}});
+  }
+  callback(jsonResponse(drogon::k200OK, arr));
+  co_return;
 }
 
 } // namespace receipt_scanner

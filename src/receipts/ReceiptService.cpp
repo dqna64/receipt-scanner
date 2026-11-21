@@ -373,13 +373,19 @@ drogon::Task<std::optional<ReceiptSummary>> ReceiptService::getReceipt(int64_t u
   co_return rowToSummary(result[0]);
 }
 
-drogon::Task<std::vector<ReceiptSummary>> ReceiptService::listReceipts(int64_t userId, int limit, int offset) {
+drogon::Task<std::vector<ReceiptSummary>> ReceiptService::listReceipts(int64_t userId, int limit, int offset,
+                                                                       ListFilter filter) {
+  std::string where = " WHERE user_id = $1 ORDER BY created_at DESC, id DESC";
+  if (filter == ListFilter::ReviewQueue) {
+    where = " WHERE user_id = $1 AND in_review_queue ORDER BY created_at, id";
+  } else if (filter == ListFilter::Reviewed) {
+    where = " WHERE user_id = $1 AND is_confirmed ORDER BY created_at DESC, id DESC";
+  }
   auto result = co_await db_->execSqlCoro(
       // Bare LIMIT/OFFSET placeholders have no column to infer a type from, so Postgres
       // defaults them to bigint -- explicit ::int casts keep that in sync with the int
       // (4-byte) binary params Drogon actually binds here, avoiding a param-size mismatch.
-      receiptSelect() + " WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2::int OFFSET $3::int",
-      userId, limit, offset);
+      receiptSelect() + where + " LIMIT $2::int OFFSET $3::int", userId, limit, offset);
   std::vector<ReceiptSummary> out;
   out.reserve(result.size());
   for (const auto &row : result) {

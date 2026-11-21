@@ -6,7 +6,8 @@
 namespace receipt_scanner {
 
 // Categories, tags and payment methods: list / create / update / delete each, backed by
-// CategoryService, TagService and PaymentMethodService.
+// CategoryService, TagService and PaymentMethodService. Also the read-only kind rules (Kinds.h),
+// so the frontend's kind picker and category filter never keep a copy of them.
 class ReferenceDataController : public drogon::HttpController<ReferenceDataController> {
 public:
   using Callback = std::function<void(const drogon::HttpResponsePtr &)>;
@@ -40,6 +41,8 @@ public:
                 "receipt_scanner::filters::SessionAuthFilter");
   ADD_METHOD_TO(ReferenceDataController::setScannerNotes, "/api/v1/scanner-notes", drogon::Put,
                 "receipt_scanner::filters::SessionAuthFilter");
+  ADD_METHOD_TO(ReferenceDataController::listKinds, "/api/v1/kinds", drogon::Get,
+                "receipt_scanner::filters::SessionAuthFilter");
   METHOD_LIST_END
 
   drogon::Task<> listCategories(drogon::HttpRequestPtr req, Callback callback);
@@ -56,6 +59,7 @@ public:
   drogon::Task<> removePaymentMethod(drogon::HttpRequestPtr req, Callback callback, int64_t id);
   drogon::Task<> getScannerNotes(drogon::HttpRequestPtr req, Callback callback);
   drogon::Task<> setScannerNotes(drogon::HttpRequestPtr req, Callback callback);
+  drogon::Task<> listKinds(drogon::HttpRequestPtr req, Callback callback);
 };
 
 } // namespace receipt_scanner

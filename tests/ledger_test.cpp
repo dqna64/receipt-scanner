@@ -627,16 +627,18 @@ TEST_CASE("items: attribution targets and their rules", "[ledger]") {
     auto relisted = co_await items.list(userId, receiptId);
     CHECK(relisted[2].targetItemIds == std::vector<int64_t>{pho, rolls});
 
-    const auto targeting = [](std::vector<int64_t> ids) {
+    // Variadic rather than taking a braced list: GCC 12 rejects a braced list as a call argument
+    // inside a co_await expression ("array used as initializer").
+    const auto targeting = [](auto... ids) {
       auto patch = nlohmann::json::object();
-      patch["target_item_ids"] = ids;
+      patch["target_item_ids"] = std::vector<int64_t>{ids...};
       return patch;
     };
     // Not itself; not an item that has targets (no chains); and an item that is a target can't
     // gain targets of its own.
-    auto self = co_await throws<ValidationError>(items.update(userId, receiptId, surcharge.id, targeting({surcharge.id})));
-    auto chain = co_await throws<ValidationError>(items.update(userId, receiptId, rolls, targeting({surcharge.id})));
-    auto targetGainsTargets = co_await throws<ValidationError>(items.update(userId, receiptId, pho, targeting({rolls})));
+    auto self = co_await throws<ValidationError>(items.update(userId, receiptId, surcharge.id, targeting(surcharge.id)));
+    auto chain = co_await throws<ValidationError>(items.update(userId, receiptId, rolls, targeting(surcharge.id)));
+    auto targetGainsTargets = co_await throws<ValidationError>(items.update(userId, receiptId, pho, targeting(rolls)));
     CHECK(self);
     CHECK(chain);
     CHECK(targetGainsTargets);
@@ -644,7 +646,7 @@ TEST_CASE("items: attribution targets and their rules", "[ledger]") {
     // Targets need a positive amount, and an item that is a target keeps one.
     auto discount = co_await items.create(userId, receiptId, body(R"({"name": "discount", "amount_cents": -500})"));
     auto tip = co_await items.create(userId, receiptId, body(R"({"name": "tip", "amount_cents": 200})"));
-    auto negativeTarget = co_await throws<ValidationError>(items.update(userId, receiptId, tip.id, targeting({discount.id})));
+    auto negativeTarget = co_await throws<ValidationError>(items.update(userId, receiptId, tip.id, targeting(discount.id)));
     auto zeroedTarget = co_await throws<ValidationError>(items.update(userId, receiptId, pho, body(R"({"amount_cents": 0})")));
     CHECK(negativeTarget);
     CHECK(zeroedTarget);
@@ -657,17 +659,17 @@ TEST_CASE("items: attribution targets and their rules", "[ledger]") {
     auto unreviewedItem = (co_await testDb()->execSqlCoro(
         "INSERT INTO items (receipt_id, user_id, amount_cents) VALUES ($1, $2, 900) RETURNING id", unreviewed,
         userId))[0]["id"].as<int64_t>();
-    auto early = co_await throws<ValidationError>(items.update(userId, receiptId, tip.id, targeting({unreviewedItem})));
+    auto early = co_await throws<ValidationError>(items.update(userId, receiptId, tip.id, targeting(unreviewedItem)));
     CHECK(early);
     co_await testDb()->execSqlCoro("UPDATE receipts SET reviewed_at = now() WHERE id = $1", unreviewed);
-    auto linked = co_await items.update(userId, receiptId, tip.id, targeting({unreviewedItem}));
+    auto linked = co_await items.update(userId, receiptId, tip.id, targeting(unreviewedItem));
     CHECK(linked.targetItemIds == std::vector<int64_t>{unreviewedItem});
 
     // Deleting a target drops just that link; an empty list clears the rest.
     co_await items.remove(userId, receiptId, rolls);
     auto afterDelete = co_await items.list(userId, receiptId);
     CHECK(afterDelete[1].targetItemIds == std::vector<int64_t>{pho});
-    auto cleared = co_await items.update(userId, receiptId, surcharge.id, targeting({}));
+    auto cleared = co_await items.update(userId, receiptId, surcharge.id, targeting());
     CHECK(cleared.targetItemIds.empty());
 
     // The schema itself refuses a link between two users' items, and an item's user other than its

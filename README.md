@@ -43,9 +43,14 @@ new ones, so after pulling one, rebuild the local database: `dbmate drop && dbma
 ## Build
 
 ```
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=vcpkg/scripts/buildsystems/vcpkg.cmake
-cmake --build build -j
+cmake --preset dev
+cmake --build --preset dev -j
+ctest --preset dev
 ```
+
+The `dev` preset (`CMakePresets.json`) sets the vcpkg toolchain and the Ninja generator for
+`build/`; VS Code's CMake Tools picks the same preset, so an editor configure and the pre-push
+hook share one build directory.
 
 The first build compiles Drogon and its dependencies from source via vcpkg — this takes
 30-60 minutes. Subsequent builds are incremental. CI caches the vcpkg binary cache so this

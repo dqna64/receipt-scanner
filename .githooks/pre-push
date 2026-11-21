@@ -3,7 +3,6 @@
 set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel)"
-build_dir="$repo_root/build"
 
 # Since Step 4 (DB) and Step 6 (object storage), the test suite needs real infra -- load
 # .env so DB_*/S3_* vars are set without relying on the caller's shell, and fail fast with a
@@ -33,8 +32,11 @@ check_running() {
 check_running postgres "docker compose up -d postgres"
 check_running minio "docker compose up -d minio"
 
-cmake -S "$repo_root" -B "$build_dir" -DCMAKE_TOOLCHAIN_FILE="$repo_root/vcpkg/scripts/buildsystems/vcpkg.cmake" >/dev/null
-cmake --build "$build_dir" -j
-ctest --test-dir "$build_dir" --output-on-failure
+# The same preset that VS Code's CMake Tools configures build/ with (CMakePresets.json), so the
+# two never leave build/ with different generators or without the vcpkg toolchain.
+cd "$repo_root"
+cmake --preset dev >/dev/null
+cmake --build --preset dev -j
+ctest --preset dev
 
 echo "pre-push: build + tests passed"

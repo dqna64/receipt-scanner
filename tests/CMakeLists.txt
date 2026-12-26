@@ -19,4 +19,8 @@ target_compile_definitions(unit_tests PRIVATE RECEIPT_SCANNER_SOURCE_DIR="${CMAK
 
 include(CTest)
 include(Catch)
-catch_discover_tests(unit_tests)
+# Every test runs after prepare_test_db, which rebuilds the tests' own database; ctest runs it for a
+# filtered run (-R) too. The timeout turns a hung connection into a failure.
+add_test(NAME prepare_test_db COMMAND "${CMAKE_SOURCE_DIR}/scripts/prepare-test-db.sh")
+set_tests_properties(prepare_test_db PROPERTIES FIXTURES_SETUP test_db TIMEOUT 60)
+catch_discover_tests(unit_tests PROPERTIES FIXTURES_REQUIRED test_db TIMEOUT 120)

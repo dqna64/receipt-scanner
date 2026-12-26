@@ -38,5 +38,6 @@ Docker Desktop's default VM (4 GB / 4 CPUs) lags this laptop, so it is set to **
 
 Decided 2026-11-08 (user). Until the app is deployed with a live database, change the schema by
 editing `db/migrations/20260906000000_initial_schema.sql` instead of adding a migration, then
-rebuild the local database with `dbmate drop && dbmate up` (it only holds test data; the tests
-TRUNCATE it anyway). From the first deploy on, every schema change is a new migration again.
+rebuild the local database with `dbmate drop && dbmate up` (this deletes the
+dev server's data; the tests have their own database, which `ctest` rebuilds by itself). From the
+first deploy on, every schema change is a new migration again.

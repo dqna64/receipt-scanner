@@ -1,12 +1,11 @@
 #include "auth/AuthService.h"
-#include "config/Env.h"
+#include "TestDb.h"
 #include "seeds/DefaultSeeds.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <drogon/orm/DbClient.h>
 #include <drogon/utils/coroutine.h>
 
-using receipt_scanner::config::envOr;
 using receipt_scanner::auth::AuthService;
 using receipt_scanner::auth::DuplicateEmailError;
 
@@ -19,11 +18,7 @@ constexpr auto kSeededCategories =
 // TEST_CASE deadlocks on teardown (its own I/O thread's callback appears to trigger the
 // destructor, which then tries to join that same thread).
 const drogon::orm::DbClientPtr &testClient() {
-  static drogon::orm::DbClientPtr client = drogon::orm::DbClient::newPgClient(
-      "host=" + envOr("DB_HOST", "localhost") + " port=" + envOr("DB_PORT", "5432") +
-          " dbname=" + envOr("DB_NAME", "receipt_scanner") + " user=" + envOr("DB_USER", "receipt_scanner") +
-          " password=" + envOr("DB_PASSWORD", ""),
-      /*connSize=*/1);
+  static drogon::orm::DbClientPtr client = receipt_scanner::test::newTestDbClient(/*connSize=*/1);
   return client;
 }
 

@@ -45,7 +45,6 @@ new ones, so after pulling one, rebuild the local database: `dbmate drop && dbma
 ```
 cmake --preset dev
 cmake --build --preset dev -j
-ctest --preset dev
 ```
 
 The `dev` preset (`CMakePresets.json`) sets the vcpkg toolchain and the Ninja generator for
@@ -59,11 +58,13 @@ cost is paid once, not on every push (see Step 3).
 ## Test
 
 ```
-ctest --test-dir build --output-on-failure
+set -a; source .env; set +a
+ctest --preset dev
 ```
 
-Since Step 4 this includes DB integration tests — Postgres must be running and migrated
-(see Database, above) or they'll fail with a connection error. The pre-push hook checks for
+Since Step 4 this includes DB integration tests — Postgres must be running, or they'll fail with
+a connection error. `ctest` rebuilds their database from `db/migrations/` first
+(`scripts/prepare-test-db.sh`, which needs `dbmate`). The pre-push hook checks for
 a reachable Postgres before building and fails fast with a clear message if it isn't.
 
 ## Run
@@ -82,8 +83,8 @@ cd frontend && npm ci && npm run dev
 `npm run typecheck` runs `tsc` (strict); `npm run build` type-checks first. Vite serves on :5173, on the LAN too (`http://<mac-ip>:5173` from a phone), and proxies `/api`
 to :8080, so the session cookie is same-origin.
 
-The integration tests TRUNCATE the same database the dev server uses, so don't keep data you
-care about in the local database.
+The tests use their own database (`<DB_NAME>_test`) and bucket (`<S3_BUCKET>-test`), so running
+them leaves the dev server's data alone.
 
 ## Auth (Step 5)
 

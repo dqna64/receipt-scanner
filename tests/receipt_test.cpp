@@ -1,3 +1,4 @@
+#include "TestDb.h"
 #include "config/Env.h"
 #include "receipts/ReceiptService.h"
 #include "storage/S3ImageStore.h"
@@ -29,11 +30,7 @@ namespace {
 // (db_test.cpp, image_store_test.cpp): fresh DbClient/EventLoopThread per TEST_CASE risks
 // a destructor deadlock (a DbClient/EventLoopThread torn down while still in use). One of each, shared across this file.
 const drogon::orm::DbClientPtr &testDb() {
-  static drogon::orm::DbClientPtr client = drogon::orm::DbClient::newPgClient(
-      "host=" + envOr("DB_HOST", "localhost") + " port=" + envOr("DB_PORT", "5432") +
-          " dbname=" + envOr("DB_NAME", "receipt_scanner") + " user=" + envOr("DB_USER", "receipt_scanner") +
-          " password=" + envOr("DB_PASSWORD", ""),
-      /*connSize=*/1);
+  static drogon::orm::DbClientPtr client = receipt_scanner::test::newTestDbClient(/*connSize=*/1);
   return client;
 }
 
@@ -73,11 +70,7 @@ ReceiptService makeService() {
 // test against it passes with or without ReceiptService's advisory lock. Static for the same
 // destructor-deadlock reason as testDb().
 const drogon::orm::DbClientPtr &concurrentTestDb() {
-  static drogon::orm::DbClientPtr client = drogon::orm::DbClient::newPgClient(
-      "host=" + envOr("DB_HOST", "localhost") + " port=" + envOr("DB_PORT", "5432") +
-          " dbname=" + envOr("DB_NAME", "receipt_scanner") + " user=" + envOr("DB_USER", "receipt_scanner") +
-          " password=" + envOr("DB_PASSWORD", ""),
-      /*connSize=*/2);
+  static drogon::orm::DbClientPtr client = receipt_scanner::test::newTestDbClient(/*connSize=*/2);
   return client;
 }
 

@@ -7,6 +7,7 @@
 // inside a Catch2 macro.
 
 #include "auth/AuthService.h"
+#include "TestDb.h"
 #include "config/Env.h"
 #include "receipts/ItemService.h"
 #include "receipts/Kinds.h"
@@ -46,11 +47,7 @@ namespace {
 
 // One process-lifetime client, same destructor-deadlock rationale as the other test files.
 const drogon::orm::DbClientPtr &testDb() {
-  static drogon::orm::DbClientPtr client = drogon::orm::DbClient::newPgClient(
-      "host=" + envOr("DB_HOST", "localhost") + " port=" + envOr("DB_PORT", "5432") +
-          " dbname=" + envOr("DB_NAME", "receipt_scanner") + " user=" + envOr("DB_USER", "receipt_scanner") +
-          " password=" + envOr("DB_PASSWORD", ""),
-      /*connSize=*/1);
+  static drogon::orm::DbClientPtr client = receipt_scanner::test::newTestDbClient(/*connSize=*/1);
   return client;
 }
 

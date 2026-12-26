@@ -12,8 +12,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <chrono>
-#include <cstdlib>
 #include <optional>
 
 namespace receipt_scanner::scan {
@@ -64,16 +62,6 @@ std::string lower(std::string s) {
 
 int envInt(const char *name, int fallback) {
   return std::stoi(config::envOr(name, std::to_string(fallback)));
-}
-
-// Days from `from` to `to`, both YYYY-MM-DD (already validated).
-int daysBetween(const std::string &from, const std::string &to) {
-  auto parse = [](const std::string &s) {
-    return std::chrono::sys_days{std::chrono::year{std::stoi(s.substr(0, 4))} /
-                                 std::chrono::month{static_cast<unsigned>(std::stoi(s.substr(5, 2)))} /
-                                 std::chrono::day{static_cast<unsigned>(std::stoi(s.substr(8, 2)))}};
-  };
-  return static_cast<int>((parse(to) - parse(from)).count());
 }
 
 // Rejects a result the write step couldn't store, as a ScanError (spends an attempt, same as a
@@ -246,18 +234,24 @@ drogon::Task<> writeExtraction(const std::shared_ptr<drogon::orm::Transaction> &
 }
 
 // Verify mode (row reviewed, so its fields are the user's): never overwrite -- fill only what's
-// empty (merchant, store name, date, and items if there are none), keep the row's kind. allMatch
-// re-stamps reviewed_at alongside proposed_at so the row stays confirmed with no queue trip;
-// otherwise proposed_at now leads and the row derives as needs_review (spec Recurring, verify-scan).
+// empty (merchant, store name, date, and items if there are none), keep the row's kind. An empty
+// scanDiff re-stamps reviewed_at alongside proposed_at so the row stays confirmed with no queue
+// trip; otherwise proposed_at now leads, the row derives as needs_review (spec Recurring,
+// verify-scan), and raw_ocr_json.scan_diff tells the review screen why.
 drogon::Task<> writeVerify(const std::shared_ptr<drogon::orm::Transaction> &transaction,
                            const ScanWorker::Claim &claim, const ScanResult &result, const Taxonomy &taxonomy,
-                           const Snapshot &snapshot, bool allMatch) {
+                           const Snapshot &snapshot, const nlohmann::json &scanDiff) {
+  const bool allMatch = scanDiff.empty();
+  auto raw = result.raw;
+  if (!allMatch) {
+    raw["scan_diff"] = scanDiff;
+  }
   co_await transaction->execSqlCoro(
       "UPDATE receipts SET merchant = COALESCE(merchant, $1), store_name_raw = COALESCE(store_name_raw, $2), "
       "purchase_date = COALESCE(purchase_date, $3::date), raw_ocr_json = $4::jsonb, scan_state = $5, "
       "scan_started_at = NULL, proposed_at = now(), reviewed_at = CASE WHEN $6 THEN now() ELSE reviewed_at END, "
       "updated_at = now() WHERE id = $7",
-      result.merchant, result.storeNameRaw, result.purchaseDate, result.raw.dump(), std::string(scan_state::kIdle),
+      result.merchant, result.storeNameRaw, result.purchaseDate, raw.dump(), std::string(scan_state::kIdle),
       allMatch, claim.receiptId);
   if (snapshot.itemCount == 0) {
     co_await insertScannedItems(transaction, claim, snapshot.kind, result.items, taxonomy);
@@ -273,7 +267,6 @@ ScanWorkerConfig ScanWorkerConfig::fromEnv() {
   config.maxScanAttempts = envInt("SCAN_MAX_ATTEMPTS", defaults.maxScanAttempts);
   config.maxReclaims = envInt("SCAN_MAX_RECLAIMS", defaults.maxReclaims);
   config.reclaimAfterSeconds = envInt("SCAN_RECLAIM_SECONDS", defaults.reclaimAfterSeconds);
-  config.matchDateDays = envInt("MATCH_DATE_DAYS", defaults.matchDateDays);
   config.merchantMatchThreshold =
       std::stod(config::envOr("MERCHANT_MATCH_THRESHOLD", std::to_string(defaults.merchantMatchThreshold)));
   return config;
@@ -406,14 +399,17 @@ drogon::Task<> ScanWorker::applyResult(const Claim &claim, const ScanResult &res
       co_return;
     }
 
-    bool allMatch = true;
+    // The scanned value of each recorded field that the scan contradicts, keyed like the receipt.
+    auto scanDiff = nlohmann::json::object();
     if (before->reviewed) {
-      // Total is exact, and only meaningful in the same currency; date and merchant are
+      // Total and date are exact, the total only within the same currency; date and merchant are
       // compared only when the row has one (an empty field is filled, not compared).
-      allMatch = result.totalCents == before->totalCents && result.currency == before->currency;
-      if (before->purchaseDate && result.purchaseDate &&
-          std::abs(daysBetween(*before->purchaseDate, *result.purchaseDate)) > config_.matchDateDays) {
-        allMatch = false;
+      if (result.totalCents != before->totalCents || result.currency != before->currency) {
+        scanDiff["total_cents"] = result.totalCents;
+        scanDiff["currency"] = result.currency;
+      }
+      if (before->purchaseDate && result.purchaseDate && *result.purchaseDate != *before->purchaseDate) {
+        scanDiff["purchase_date"] = *result.purchaseDate;
       }
       if (before->merchant && (result.merchant || result.storeNameRaw)) {
         // The better of the scanned merchant and the raw store name: either can be the one
@@ -427,7 +423,7 @@ drogon::Task<> ScanWorker::applyResult(const Claim &claim, const ScanResult &res
           similarity = std::max(similarity, storeSimilarity);
         }
         if (similarity < config_.merchantMatchThreshold) {
-          allMatch = false;
+          scanDiff["merchant"] = result.merchant ? *result.merchant : *result.storeNameRaw;
         }
       }
     }
@@ -443,7 +439,7 @@ drogon::Task<> ScanWorker::applyResult(const Claim &claim, const ScanResult &res
       if (locked->updatedAt == before->updatedAt && locked->reviewed == before->reviewed &&
           locked->itemCount == before->itemCount) {
         if (locked->reviewed) {
-          co_await writeVerify(transaction, claim, result, taxonomy, *locked, allMatch);
+          co_await writeVerify(transaction, claim, result, taxonomy, *locked, scanDiff);
         } else {
           co_await writeExtraction(transaction, claim, result, taxonomy, *locked);
         }

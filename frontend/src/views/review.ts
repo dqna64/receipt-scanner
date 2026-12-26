@@ -146,6 +146,7 @@ export function reviewView(
     const rowByKey = (key: number): DraftItem | undefined => live().find((row) => row.key === key);
 
     const fields = h('div', { class: 'stack' });
+    const scanDiff = h('div', { class: 'card stack warn-card', hidden: true });
     const itemList = h('ul', { class: 'items' });
     const sum = h('p', { class: 'small', role: 'status' });
     const status = h('p', { class: 'muted small', role: 'status' });
@@ -211,6 +212,45 @@ export function reviewView(
           h('label', {}, 'Paid with', payment),
           rules.allows_tax_deductible && h('label', { class: 'check' }, tax, 'Tax deductible')),
         h('label', {}, 'Note', note));
+      renderScanDiff();
+    }
+
+    // Shows each field where the photo contradicts what was recorded, with a button that takes the
+    // scan's value. A line goes away once the form holds that value.
+    function renderScanDiff(): void {
+      const diff = receipt.scan_diff ?? {};
+      const income = draft.kind === 'income';
+      const currency = draft.currency.trim().toUpperCase();
+      const lines: { label: string; recorded: string; scanned: string; use: () => void }[] = [];
+      const { total_cents: total, currency: scannedCurrency, purchase_date: date, merchant } = diff;
+      if (total !== undefined && scannedCurrency !== undefined) {
+        const recorded = parseCents(draft.total);
+        if (recorded !== total || scannedCurrency !== currency) {
+          lines.push({
+            label: income ? 'Net pay' : 'Total',
+            recorded: recorded === null ? draft.total : formatMoney(recorded, currency || 'AUD'),
+            scanned: formatMoney(total, scannedCurrency),
+            use: () => { draft.total = centsText(total); draft.currency = scannedCurrency; },
+          });
+        }
+      }
+      if (date !== undefined && date !== draft.date) {
+        lines.push({ label: income ? 'Pay date' : 'Date', recorded: draft.date, scanned: date,
+                     use: () => (draft.date = date) });
+      }
+      if (merchant !== undefined && merchant !== draft.merchant.trim()) {
+        lines.push({ label: income ? 'Employer' : 'Merchant', recorded: draft.merchant, scanned: merchant,
+                     use: () => (draft.merchant = merchant) });
+      }
+      scanDiff.hidden = lines.length === 0;
+      scanDiff.replaceChildren(
+        h('h2', {}, 'The photo doesn’t match what you recorded'),
+        ...lines.map((line) => h('div', { class: 'line' },
+          h('span', {}, h('strong', {}, `${line.label}: `),
+            `you recorded ${line.recorded || 'nothing'}, the scan says ${line.scanned}`),
+          h('button', { type: 'button', class: 'link', 'aria-label': `Use the scanned ${line.label.toLowerCase()}`,
+                        onclick: () => { line.use(); renderFields(); updateSum(); } }, 'Use scanned'))),
+        h('p', { class: 'muted small' }, 'To keep what you recorded, mark the receipt reviewed as it is.'));
     }
 
     // ---- items ----
@@ -461,10 +501,12 @@ export function reviewView(
     function setBusy(busy: boolean, text: string): void {
       for (const button of buttons) button.disabled = busy;
       fields.inert = busy;
+      scanDiff.inert = busy;
       itemsCard.inert = busy;
       status.textContent = text;
     }
 
+    fields.addEventListener('input', renderScanDiff);
     renderFields();
     renderItems();
     const state = statusOf(receipt);
@@ -482,6 +524,7 @@ export function reviewView(
         receipt.scan_state === 'scan_failed' && h('div', { class: 'card warn-card' },
           h('p', {}, 'The scan failed. Enter the details from the photo yourself, or try the scan again.'),
           h('button', { type: 'button', onclick: retry }, 'Retry scan')),
+        scanDiff,
         h('div', { class: 'card' }, fields),
         itemsCard,
         h('div', { class: 'actions-bar' }, status, ...buttons)));

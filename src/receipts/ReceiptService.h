@@ -49,6 +49,9 @@ struct ReceiptSummary {
   std::optional<std::string> reviewedAt;
   bool needsReview;
   bool isConfirmed;
+  // Why a reviewed receipt is back in review: the scanned value of each field that a verify scan
+  // contradicts (total_cents with currency, purchase_date, merchant). Empty otherwise.
+  std::optional<nlohmann::json> scanDiff;
   std::string createdAt;
   std::string updatedAt;
 };

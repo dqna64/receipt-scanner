@@ -19,11 +19,10 @@ struct ScanWorkerConfig {
   int maxScanAttempts = 3;             // provider/parse errors before scan_failed
   int maxReclaims = 10;                // timeouts/crashes/infra errors before scan_failed (the "high backstop")
   int reclaimAfterSeconds = 600;       // a scan running longer than this is presumed dead
-  int matchDateDays = 3;               // verify mode: max |scanned - recorded| purchase date (shared with dedupe)
   double merchantMatchThreshold = 0.3; // verify mode: min MerchantMatcher similarity (pg_trgm's own default)
 
   // SCAN_CONCURRENCY, SCAN_MAX_ATTEMPTS, SCAN_MAX_RECLAIMS, SCAN_RECLAIM_SECONDS,
-  // MATCH_DATE_DAYS, MERCHANT_MATCH_THRESHOLD -- each falling back to the defaults above.
+  // MERCHANT_MATCH_THRESHOLD -- each falling back to the defaults above.
   static ScanWorkerConfig fromEnv();
 };
 
@@ -34,8 +33,8 @@ struct ScanWorkerConfig {
 // Per claimed receipt, the mode is chosen by TRUST at write time: reviewed_at NULL -> extraction
 // (the scan's fields and items replace the row's); reviewed_at set -> verify (fill empty fields
 // only, compare the rest; all match -> stays reviewed, any mismatch -> needs_review). Either way
-// raw_ocr_json is replaced with the latest scan, which is where the review screen reads the
-// scanned-vs-recorded diff from.
+// raw_ocr_json is replaced with the latest scan; a mismatch adds the contradicted fields to it as
+// scan_diff, which the review screen shows.
 class ScanWorker {
 public:
   ScanWorker(drogon::orm::DbClientPtr db, storage::ImageStore &imageStore, ScanProvider &provider,

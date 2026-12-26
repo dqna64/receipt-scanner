@@ -37,6 +37,8 @@ h2 { font-size: 1.15rem; margin: 0 0 0.5rem; }
 .topbar a { color: var(--muted); text-decoration: none; }
 .topbar a.active { color: var(--text); font-weight: 600; }
 
+/* The attribute alone loses to any class that sets display. */
+[hidden] { display: none !important; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1rem; }
 .stack { display: flex; flex-direction: column; gap: 0.75rem; }
 label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.9rem; }
@@ -48,7 +50,7 @@ button { font: inherit; padding: 0.6rem 1rem; border-radius: 8px; border: 1px so
          background: var(--card); color: var(--text); cursor: pointer; }
 button:disabled { opacity: 0.6; cursor: progress; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.link { border: none; background: none; color: var(--accent); padding: 0.25rem 0.5rem; }
+button.link { white-space: nowrap; border: none; background: none; color: var(--accent); padding: 0.25rem 0.5rem; }
 button.big { flex: 1; padding: 1.25rem 1rem; font-size: 1.05rem; }
 .pickers { display: flex; gap: 0.75rem; }
 
@@ -95,7 +97,9 @@ input { min-width: 0; }
 .row { display: flex; gap: 0.5rem; align-items: flex-end; flex-wrap: wrap; }
 .row > label, .row > input, .row > select { flex: 1 1 8rem; }
 label.check { flex-direction: row; align-items: center; gap: 0.5rem; padding: 0.3rem 0; }
-input.money { text-align: right; font-variant-numeric: tabular-nums; flex: 0 1 7rem; }
+input.money { text-align: right; font-variant-numeric: tabular-nums; }
+/* Only in a row: inside a label, which is a column, a flex basis would set the height. */
+.row > input.money { flex: 0 1 7rem; }
 input.currency { text-transform: uppercase; }
 .card > .stack, .card.stack { gap: 0.6rem; }
 .warn { color: var(--todo); }

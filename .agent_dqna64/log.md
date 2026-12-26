@@ -27,8 +27,14 @@ Daily record of work done. Newest day first. Companion to `.agent_dqna64/spec.md
 
 A context-compaction continuation gets a NEW session id — the 2026-07-11 row continues the 2026-07-09 session. To resume the latest state, use the newest row.
 
+## 2026-12-27
+
+- Verify-scan compares dates exactly (user, 56a). The 3-day tolerance kept a wrong recorded date silently. MATCH_DATE_DAYS is removed.
+- Dedupe redesigned on paper (user, 57a): no fixed date window; three match rules, plus a planned receipt_identifiers table (the user checked that enough sample receipts print a usable number, 58b). Rejected a `type` column: there is no standard set of types, and matching would never read it. See spec Dedupe.
+
 ## 2026-12-26 (static file exposure fixed)
 
+- Verify-scan diff (user, 52c): when a photo added to a reviewed receipt contradicts it, the worker stores the scanned value of each contradicted field in raw_ocr_json.scan_diff, the API returns it as `scan_diff`, and the review screen lists them with "Use scanned" buttons. The worker records it rather than the API recomputing it, because the match rules (trigram merchants) live there. Also added a global `[hidden]` CSS rule: classes that set display were overriding the attribute.
 - Workflow (user): code is edited only on the laptop and runs on the VPS. `scripts/sync-files-to-vps.sh` rsyncs the working tree, and with `serve` or `test` builds there and restarts the dev server or runs ctest; the pre-push hook calls it with `test`, so it no longer needs Docker on the laptop. It copies by checksum and does not preserve mtimes, because a file edited here during a VPS build would otherwise look older than that build and ninja would skip it.
 - The tests have their own database, `<DB_NAME>_test` (user, 48a), mirroring the `-test` bucket they already had: tests/TestDb.h is the only place that connects. ctest's `prepare_test_db` fixture (scripts/prepare-test-db.sh) drops and re-migrates it before any run, so an edit to the initial migration is picked up, and CI needs no change. The script fails when DATABASE_URL or DB_PASSWORD is missing, or Postgres is down, and ctest then skips every test in under a second; before, the DB tests hung. Each test also has a 120s timeout. 81/81 with the app server running, and the app's rows were unchanged.
 - Development is moving to the VPS (contabo-26-3, ~/receipt-scanner), since the laptop can't run Docker comfortably. Compose now publishes every port on 127.0.0.1 only, because Docker's iptables rules bypass ufw. That change made DB_HOST=localhost hang the first DB test: localhost resolves to ::1 first, nothing listens there, and Drogon 1.9.13's PgConnection keeps polling the first socket when libpq moves on to the next address. Confirmed with one test each way (localhost: 20s timeout; 127.0.0.1: passes in 1s), so .env.example now uses 127.0.0.1.

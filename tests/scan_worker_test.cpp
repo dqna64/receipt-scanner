@@ -286,7 +286,7 @@ TEST_CASE("worker: verify scan that matches keeps a reviewed receipt confirmed, 
   std::vector<ScanContext> contexts;
   FakeScanProvider provider([&](const std::vector<std::string> &, const ScanContext &context) -> drogon::Task<ScanResult> {
     contexts.push_back(context);
-    auto r = result(context, 2350, "WOOLWORTHS METRO", "2026-10-03"); // date within the 3-day tolerance
+    auto r = result(context, 2350, "WOOLWORTHS METRO", "2026-10-01");
     r.storeNameRaw = "WOOLWORTHS METRO 1234";
     co_return r;
   });
@@ -340,7 +340,52 @@ TEST_CASE("worker: verify scan that mismatches sends a reviewed receipt to revie
     CHECK_FALSE(receipt->isConfirmed);
     CHECK(receipt->totalCents == 2350);
     auto rawTotal = co_await text("SELECT raw_ocr_json->>'total_cents' FROM receipts WHERE id = $1", receiptId);
-    CHECK(rawTotal == "2400"); // the diff source for the review screen
+    CHECK(rawTotal == "2400"); // the provider's own response is kept as it was
+    REQUIRE(receipt->scanDiff.has_value());
+    const bool onlyTheTotal = *receipt->scanDiff == body(R"({"total_cents": 2400, "currency": "AUD"})");
+    CHECK(onlyTheTotal);
+
+    // Reviewing it settles the mismatch, so there is nothing left to explain.
+    auto review = body(R"({"reviewed": true})");
+    auto reviewed = co_await service.updateReceipt(userId, receiptId, review);
+    CHECK(reviewed.isConfirmed);
+    CHECK_FALSE(reviewed.scanDiff.has_value());
+  }());
+}
+
+TEST_CASE("worker: scan_diff names only the fields that contradict the record; a matching rescan clears it",
+          "[scan]") {
+  auto service = receiptService();
+  int scans = 0;
+  FakeScanProvider provider([&](const std::vector<std::string> &, const ScanContext &context) -> drogon::Task<ScanResult> {
+    ++scans;
+    co_return scans == 1 ? result(context, 2350, "Bunnings Warehouse", "2026-10-02") // one day out
+                         : result(context, 2350, "Woolworths Metro", "2026-10-01");
+  });
+  RecordingNotifier notifier;
+  auto worker = makeWorker(provider, notifier);
+
+  drogon::sync_wait([&]() -> drogon::Task<> {
+    co_await ensureBucketExists();
+    co_await wipe();
+    auto userId = co_await registerUser("scan-diff@example.com");
+    auto manual = body(R"({"merchant": "Woolworths Metro", "total_cents": 2350, "purchase_date": "2026-10-01"})");
+    auto receiptId = co_await service.createManual(userId, manual);
+    co_await service.addImages(userId, receiptId, oneImage(readFixture("tiny.png")), false);
+
+    co_await worker.tick();
+    auto mismatched = co_await service.getReceipt(userId, receiptId);
+    REQUIRE(mismatched->scanDiff.has_value());
+    const bool dateAndMerchant =
+        *mismatched->scanDiff == body(R"({"purchase_date": "2026-10-02", "merchant": "Bunnings Warehouse"})");
+    CHECK(dateAndMerchant);
+    CHECK(mismatched->merchant == "Woolworths Metro");
+
+    co_await service.addImages(userId, receiptId, oneImage(readFixture("small.webp")), false);
+    co_await worker.tick();
+    auto matched = co_await service.getReceipt(userId, receiptId);
+    CHECK(matched->isConfirmed);
+    CHECK_FALSE(matched->scanDiff.has_value());
   }());
 }
 

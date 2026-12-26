@@ -54,13 +54,19 @@ const std::string &receiptSelect() {
       "SELECT id, store_name_raw, merchant, purchase_date::text AS purchase_date, total_cents, direction, currency, "
       "kind, scan_state, tax_deductible, note, source, payment_method_id, "
       "fx_rate_to_aud::float8 AS fx_rate_to_aud, aud_equivalent_cents, " +
-      isoUtc("proposed_at") + ", " + isoUtc("reviewed_at") + ", needs_review, is_confirmed, " + isoUtc("created_at") +
+      isoUtc("proposed_at") + ", " + isoUtc("reviewed_at") + ", needs_review, is_confirmed, "
+      "CASE WHEN needs_review AND reviewed_at IS NOT NULL THEN raw_ocr_json->'scan_diff' END::text AS scan_diff, " +
+      isoUtc("created_at") +
       ", " + isoUtc("updated_at") + " FROM v_receipt_state";
   return sql;
 }
 
 // A row selected with receiptSelect() -> ReceiptSummary.
 ReceiptSummary rowToSummary(const drogon::orm::Row &row) {
+  std::optional<nlohmann::json> scanDiff;
+  if (auto text = optString(row, "scan_diff")) {
+    scanDiff = nlohmann::json::parse(*text);
+  }
   return ReceiptSummary{
       row["id"].as<int64_t>(),
       optString(row, "store_name_raw"),
@@ -81,6 +87,7 @@ ReceiptSummary rowToSummary(const drogon::orm::Row &row) {
       optString(row, "reviewed_at"),
       row["needs_review"].as<bool>(),
       row["is_confirmed"].as<bool>(),
+      std::move(scanDiff),
       row["created_at"].as<std::string>(),
       row["updated_at"].as<std::string>(),
   };

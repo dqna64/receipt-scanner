@@ -24,8 +24,18 @@ export interface Receipt {
   reviewed_at: string | null;
   needs_review: boolean;
   is_confirmed: boolean;
+  scan_diff: ScanDiff | null;
   created_at: string;
   updated_at: string;
+}
+
+// Why a reviewed receipt is back in review: the scan's value for each field that a newly added
+// photo contradicts. total_cents and currency come together; absent fields match.
+export interface ScanDiff {
+  total_cents?: number;
+  currency?: string;
+  purchase_date?: string;
+  merchant?: string;
 }
 
 // The body of every non-2xx response; a duplicate_image 409 also names the existing image.

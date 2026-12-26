@@ -7,8 +7,10 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    # Every published port binds to loopback: Docker's own iptables rules bypass ufw, so a bare
+    # "5432:5432" is open to the internet on a public host even when ufw denies incoming.
     ports:
-      - "5432:5432" # dev convenience (psql/GUI clients from the host); not exposed in prod
+      - "127.0.0.1:5432:5432" # dev convenience (psql/GUI clients from the host); not exposed in prod
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -35,8 +37,8 @@ services:
     volumes:
       - minio_data:/bitnami/minio/data
     ports:
-      - "9000:9000" # dev convenience (mc/S3 clients); NOT routed through Caddy (see spec)
-      - "9001:9001" # MinIO web console, dev only
+      - "127.0.0.1:9000:9000" # dev convenience (mc/S3 clients); NOT routed through Caddy (see spec)
+      - "127.0.0.1:9001:9001" # MinIO web console, dev only
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
       interval: 5s
@@ -97,7 +99,7 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
-      - "8080:80" # dev stand-in for the real domain + TLS listener (Step 18)
+      - "127.0.0.1:8080:80" # dev stand-in for the real domain + TLS listener (Step 18)
     depends_on:
       app:
         condition: service_healthy

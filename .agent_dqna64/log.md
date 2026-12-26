@@ -29,6 +29,7 @@ A context-compaction continuation gets a NEW session id — the 2026-07-11 row c
 
 ## 2026-12-26 (static file exposure fixed)
 
+- Development is moving to the VPS (contabo-26-3, ~/receipt-scanner), since the laptop can't run Docker comfortably. Compose now publishes every port on 127.0.0.1 only, because Docker's iptables rules bypass ufw. That change made DB_HOST=localhost hang the first DB test: localhost resolves to ::1 first, nothing listens there, and Drogon 1.9.13's PgConnection keeps polling the first socket when libpq moves on to the next address. Confirmed with one test each way (localhost: 20s timeout; 127.0.0.1: passes in 1s), so .env.example now uses 127.0.0.1.
 - Demonstrated the exposure on the user's VPS (contabo-26-3) with canary files and port 8080 limited to one IP: .jpeg, .PNG and .html under the working directory returned 200 without a login; .HEIC, .env and .md returned 404 only because Drogon's default extension list omits them. Fix: `setFileTypes({})` in main.cpp. Verified with the native binary run from a directory holding test.png, a.txt and index.html: all 404, /api/v1/receipts still 401. No automated test covers it.
 
 ## 2026-11-22 (frontend non-null assertions; XSS review)

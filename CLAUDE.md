@@ -22,22 +22,23 @@ Beyond that:
     the right fix for the MinIO Docker Hub situation (see .agent_dqna64/plans/plan.md Step 8 / .agent_dqna64/log.md
     2026-10-05), ask first — the user provisions the registry.
 
-# Local Docker on the dev laptop (8 GB M1)
+# Edit on the laptop, run on the VPS
 
-Docker Desktop's default VM (4 GB / 4 CPUs) lags this laptop, so it is set to **2 GB RAM,
-2 CPUs, 1 GB swap** (Settings -> Resources; also logged in the machine log). Within that budget:
+Decided 2026-12-26 (user). The dev laptop (8 GB M1) can't run Docker comfortably, so:
 
-- Run only `docker compose up -d postgres minio` - the integration tests and pre-push hook
-  need nothing else (the test binary builds natively with Clang and talks to them on localhost).
-  Together they use ~125 MB.
-- No local `docker build` / `docker compose up` of the app: the GCC build stage needs >1 GB
-  per compiler process and OOMs or swaps the VM. GCC coverage comes from CI.
-- `docker compose stop` (or quit Docker Desktop) when done, to give the VM's memory back.
+- Edit, review and commit only on the laptop. Never edit `~/receipt-scanner` on the VPS
+  (`ssh contabo-26-3`): the next sync overwrites it. Its git history isn't kept up to date either.
+- `scripts/sync-files-to-vps.sh` copies the working tree there, uncommitted changes included. Add
+  `serve` to rebuild and restart the dev server, or `test` to run the test suite.
+- The pre-push hook runs `sync-files-to-vps.sh test`, so a push needs the VPS to be reachable.
+- The VPS is on the public internet: publish container ports on 127.0.0.1 only (Docker bypasses
+  ufw), and reach the app through an SSH tunnel.
+- `.env` and `sample-receipts/` are never synced. The VPS has its own `.env`.
 
 # Schema changes before the first deploy
 
 Decided 2026-11-08 (user). Until the app is deployed with a live database, change the schema by
 editing `db/migrations/20260906000000_initial_schema.sql` instead of adding a migration, then
-rebuild the local database with `dbmate drop && dbmate up` (this deletes the
+rebuild the database on the VPS with `dbmate drop && dbmate up` (this deletes the
 dev server's data; the tests have their own database, which `ctest` rebuilds by itself). From the
 first deploy on, every schema change is a new migration again.

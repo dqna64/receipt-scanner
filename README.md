@@ -26,6 +26,23 @@ git config core.hooksPath .githooks        # build+test before every push
 vcpkg is a git submodule pinned to a specific commit (see `vcpkg.json`'s `builtin-baseline`),
 not a system install — this keeps dependency versions reproducible across machines and CI.
 
+## Running on the VPS
+
+The laptop is too small to run Docker comfortably, so a VPS runs everything below this section.
+Edit here, then:
+
+```
+scripts/sync-files-to-vps.sh serve   # copy the working tree, build, (re)start the dev server
+scripts/sync-files-to-vps.sh test    # copy, build, run the test suite; the pre-push hook does this
+scripts/sync-files-to-vps.sh         # copy only; enough for frontend changes, which Vite reloads
+ssh -N -L 5173:127.0.0.1:5173 contabo-26-3   # leave open, then browse http://localhost:5173
+```
+
+One-time setup on the VPS: Docker, the apt packages from `.github/workflows/ci.yml` plus
+`ninja-build`, `dbmate`, Node 20.19+, and a clone in `~/receipt-scanner` with
+`git submodule update --init --depth 1 vcpkg && ./vcpkg/bootstrap-vcpkg.sh`, then a `.env` made from
+`.env.example`. The script doesn't copy `vcpkg/`, so after a vcpkg bump, update it there by hand.
+
 ## Database
 
 ```
@@ -64,8 +81,8 @@ ctest --preset dev
 
 Since Step 4 this includes DB integration tests — Postgres must be running, or they'll fail with
 a connection error. `ctest` rebuilds their database from `db/migrations/` first
-(`scripts/prepare-test-db.sh`, which needs `dbmate`). The pre-push hook checks for
-a reachable Postgres before building and fails fast with a clear message if it isn't.
+(`scripts/prepare-test-db.sh`, which needs `dbmate`). The pre-push
+hook runs the same suite on the VPS.
 
 ## Run
 

@@ -104,7 +104,10 @@ export function reviewView(
   }
 
   function editor(receipt: Receipt, items: Item[], images: ImageRef[], ref: RefData): HTMLElement {
-    const rulesOf = (kind: Kind): KindRules => ref.kinds.find((k) => k.name === kind) ?? ref.kinds[0]!;
+    // A kind missing from GET /kinds would mean the server and its own Kinds.h disagree; the
+    // fallback shows every control and leaves the server to reject what doesn't fit.
+    const rulesOf = (kind: Kind): KindRules => ref.kinds.find((k) => k.name === kind) ??
+      { name: kind, canonical_direction: null, allows_tax_deductible: true, uses_income_categories: false };
     const draft: ReceiptDraft = {
       kind: receipt.kind,
       direction: receipt.direction,
@@ -131,9 +134,9 @@ export function reviewView(
       foreignTargetIds: [],
       deleted: false,
     }));
-    const keyOfId = new Map(rows.map((row) => [row.saved!.id, row.key]));
+    const keyOfId = new Map(rows.flatMap((row) => (row.saved ? [[row.saved.id, row.key] as const] : [])));
     for (const row of rows) {
-      for (const target of row.saved!.target_item_ids) {
+      for (const target of row.saved?.target_item_ids ?? []) {
         const key = keyOfId.get(target);
         if (key) row.targetKeys.push(key);
         else row.foreignTargetIds.push(target);
@@ -369,6 +372,13 @@ export function reviewView(
         JSON.stringify(value) !== JSON.stringify(was[key])));
     }
 
+    // The server's copy of a row that save() has already written. Throws, and save() shows the
+    // message, if the row has none, rather than sending "null" as an item id.
+    function savedOf(row: DraftItem | undefined): Item {
+      if (!row?.saved) throw new Error('An item was not saved. Reload the receipt and try again.');
+      return row.saved;
+    }
+
     // Saves in an order the server's rules accept: the receipt first (a kind change decides which
     // categories fit), then deletions, new rows, field edits, and last the targets, which may
     // name rows that only now have ids. Rows whose targets are cleared go before rows that gain
@@ -381,25 +391,24 @@ export function reviewView(
         if (Object.keys(receiptBody).length) {
           await api(`/receipts/${id}`, { method: 'PATCH', json: receiptBody });
         }
-        for (const row of rows.filter((r) => r.deleted && r.saved)) {
-          await api(`/receipts/${id}/items/${row.saved!.id}`, { method: 'DELETE' });
+        for (const row of rows) {
+          if (row.deleted && row.saved) await api(`/receipts/${id}/items/${row.saved.id}`, { method: 'DELETE' });
         }
         rows = live();
-        for (const row of rows) {
-          const changes = itemBodies.get(row)!;
+        for (const [row, changes] of itemBodies) {
           if (!row.saved) {
             row.saved = await api<Item>(`/receipts/${id}/items`, { method: 'POST', json: changes });
           } else if (Object.keys(changes).length) {
             row.saved = await api<Item>(`/receipts/${id}/items/${row.saved.id}`, { method: 'PATCH', json: changes });
           }
         }
-        const idOfKey = new Map(rows.map((row) => [row.key, row.saved!.id]));
         const wanted = (row: DraftItem): number[] =>
-          [...row.targetKeys.map((key) => idOfKey.get(key)!), ...row.foreignTargetIds].sort((a, b) => a - b);
-        const changed = rows.filter((row) => JSON.stringify(wanted(row)) !== JSON.stringify(row.saved!.target_item_ids));
+          [...row.targetKeys.map((key) => savedOf(rowByKey(key)).id), ...row.foreignTargetIds].sort((a, b) => a - b);
+        const changed = rows.filter((row) =>
+          JSON.stringify(wanted(row)) !== JSON.stringify(savedOf(row).target_item_ids));
         changed.sort((a, b) => wanted(a).length - wanted(b).length);
         for (const row of changed) {
-          row.saved = await api<Item>(`/receipts/${id}/items/${row.saved!.id}`,
+          row.saved = await api<Item>(`/receipts/${id}/items/${savedOf(row).id}`,
             { method: 'PATCH', json: { target_item_ids: wanted(row) } });
         }
         if (markReviewed) {
@@ -447,14 +456,23 @@ export function reviewView(
         'Save and mark reviewed'),
     ].filter((b): b is HTMLButtonElement => b !== false);
 
+    // While a save runs, the fields and items can't change: save() works from the rows as they
+    // were when it started.
     function setBusy(busy: boolean, text: string): void {
       for (const button of buttons) button.disabled = busy;
+      fields.inert = busy;
+      itemsCard.inert = busy;
       status.textContent = text;
     }
 
     renderFields();
     renderItems();
     const state = statusOf(receipt);
+    const itemsCard = h('div', { class: 'card stack' },
+      h('div', { class: 'line' }, h('h2', {}, 'Items'),
+        h('button', { type: 'button', class: 'link', onclick: addRow }, 'Add item')),
+      itemList,
+      sum);
     return h('div', { class: 'review' },
       photos(images),
       h('form', { class: 'stack', onsubmit: (e: Event) => e.preventDefault() },
@@ -465,11 +483,7 @@ export function reviewView(
           h('p', {}, 'The scan failed. Enter the details from the photo yourself, or try the scan again.'),
           h('button', { type: 'button', onclick: retry }, 'Retry scan')),
         h('div', { class: 'card' }, fields),
-        h('div', { class: 'card stack' },
-          h('div', { class: 'line' }, h('h2', {}, 'Items'),
-            h('button', { type: 'button', class: 'link', onclick: addRow }, 'Add item')),
-          itemList,
-          sum),
+        itemsCard,
         h('div', { class: 'actions-bar' }, status, ...buttons)));
   }
 

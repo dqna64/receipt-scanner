@@ -22,17 +22,21 @@ const reviewBadge = byId('review-count');
 let cleanup: Cleanup | null = null;
 let justUploaded: number[] = [];
 
-const routes: Record<string, () => Cleanup | void> = {
-  '/login': () => loginView(app, { onDone: () => go('/upload') }),
-  '/upload': () => uploadView(app, { onUploaded: (ids) => { justUploaded = ids; go('/history'); } }),
-  '/history': () => {
+type View = () => Cleanup | void;
+const upload: View = () => uploadView(app, { onUploaded: (ids) => { justUploaded = ids; go('/history'); } });
+// A Map rather than an object, so that a hash like #constructor or #__proto__ can't match an
+// Object.prototype member.
+const routes = new Map<string, View>([
+  ['/login', () => loginView(app, { onDone: () => go('/upload') })],
+  ['/upload', upload],
+  ['/history', () => {
     const highlight = justUploaded;
     justUploaded = [];
     return historyView(app, { highlight });
-  },
-  '/review': () => queueView(app),
-  '/settings': () => settingsView(app),
-};
+  }],
+  ['/review', () => queueView(app)],
+  ['/settings', () => settingsView(app)],
+]);
 
 // After "mark reviewed": straight on to the oldest receipt still waiting, or back to the queue.
 async function reviewNext(): Promise<void> {
@@ -55,7 +59,7 @@ function go(path: string): void {
 function route(): void {
   cleanup?.();
   const path = location.hash.slice(1) || '/upload';
-  const view = receiptRoute(path) ?? routes[path] ?? routes['/upload']!;
+  const view = receiptRoute(path) ?? routes.get(path) ?? upload;
   topbar.hidden = path === '/login';
   app.classList.toggle('wide', path.startsWith('/receipts/'));
   for (const link of topbar.querySelectorAll('a')) {

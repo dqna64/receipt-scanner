@@ -6,6 +6,7 @@ Daily record of work done. Newest day first. Companion to `.agent_dqna64/spec.md
 
 | Date | Session ID | Agent | Working Directory | Machine |
 |------|------------|-------|--------------------|---------|
+| 2026-11-22 | 8b057c0a-e952-481f-be88-b0b4145d94dc | Claude | /Users/me/receipt-scanner | (this machine) |
 | 2026-11-21 | 8b057c0a-e952-481f-be88-b0b4145d94dc | Claude | /Users/me/receipt-scanner | (this machine) |
 | 2026-11-09 | 8b057c0a-e952-481f-be88-b0b4145d94dc | Claude | /Users/me/receipt-scanner | (this machine) |
 | 2026-11-08 | 8b057c0a-e952-481f-be88-b0b4145d94dc | Claude | /Users/me/receipt-scanner | (this machine) |
@@ -24,6 +25,10 @@ Daily record of work done. Newest day first. Companion to `.agent_dqna64/spec.md
 | 2026-07-09 | cfefe238-3b8b-451c-93fe-f6aab5c18730 | Claude | /Users/me/receipt-scanner | motorway1.local |
 
 A context-compaction continuation gets a NEW session id — the 2026-07-11 row continues the 2026-07-09 session. To resume the latest state, use the newest row.
+
+## 2026-11-22 (frontend non-null assertions; XSS review)
+
+- Frontend: every `!` non-null assertion is gone. The routes are now a Map, so `#constructor` no longer matches an Object.prototype member and breaks the router. When a kind is missing from GET /kinds, review.ts falls back to permissive rules. save() narrows instead of asserting, and a row that has no saved copy now throws a clear message instead of sending a null id. The fields and items are `inert` while a save runs: before this only the action buttons were disabled, so "Add item" during a save could make the save POST an item with no body.
 
 ## 2026-11-21 (adjustments named in the prompt; build dir repaired)
 

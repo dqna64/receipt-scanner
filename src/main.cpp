@@ -31,6 +31,13 @@ int main() {
   // (docker-compose); this is the app-layer backstop.
   drogon::app().setClientMaxBodySize(130 * 1024 * 1024);
 
+  // Serve no files off disk. Drogon's static-file router otherwise serves the process's
+  // working directory for a default allowlist of extensions (html, js, css, svg, png, jpg,
+  // ...), which would expose anything beside the binary -- receipt photos, node_modules HTML
+  // on this origin -- with no auth. The frontend is served by Caddy, never by this process,
+  // so an empty file-type set is the whole static surface we want.
+  drogon::app().setFileTypes({});
+
   drogon::orm::PostgresConfig dbConfig{
       .host = envOr("DB_HOST", "localhost"),
       .port = static_cast<unsigned short>(std::stoi(envOr("DB_PORT", "5432"))),

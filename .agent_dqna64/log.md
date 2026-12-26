@@ -6,6 +6,7 @@ Daily record of work done. Newest day first. Companion to `.agent_dqna64/spec.md
 
 | Date | Session ID | Agent | Working Directory | Machine |
 |------|------------|-------|--------------------|---------|
+| 2026-12-26 | 8b057c0a-e952-481f-be88-b0b4145d94dc | Claude | /Users/me/receipt-scanner | (this machine) |
 | 2026-11-22 | 8b057c0a-e952-481f-be88-b0b4145d94dc | Claude | /Users/me/receipt-scanner | (this machine) |
 | 2026-11-21 | 8b057c0a-e952-481f-be88-b0b4145d94dc | Claude | /Users/me/receipt-scanner | (this machine) |
 | 2026-11-09 | 8b057c0a-e952-481f-be88-b0b4145d94dc | Claude | /Users/me/receipt-scanner | (this machine) |
@@ -26,9 +27,14 @@ Daily record of work done. Newest day first. Companion to `.agent_dqna64/spec.md
 
 A context-compaction continuation gets a NEW session id — the 2026-07-11 row continues the 2026-07-09 session. To resume the latest state, use the newest row.
 
+## 2026-12-26 (static file exposure fixed)
+
+- Demonstrated the exposure on the user's VPS (contabo-26-3) with canary files and port 8080 limited to one IP: .jpeg, .PNG and .html under the working directory returned 200 without a login; .HEIC, .env and .md returned 404 only because Drogon's default extension list omits them. Fix: `setFileTypes({})` in main.cpp. Verified with the native binary run from a directory holding test.png, a.txt and index.html: all 404, /api/v1/receipts still 401. No automated test covers it.
+
 ## 2026-11-22 (frontend non-null assertions; XSS review)
 
 - Frontend: every `!` non-null assertion is gone. The routes are now a Map, so `#constructor` no longer matches an Object.prototype member and breaks the router. When a kind is missing from GET /kinds, review.ts falls back to permissive rules. save() narrows instead of asserting, and a row that has no saved copy now throws a clear message instead of sending a null id. The fields and items are `inert` while a save runs: before this only the action buttons were disabled, so "Add item" during a save could make the save POST an item with no body.
+- XSS review: the frontend has no HTML sinks (no innerHTML or similar); all text goes through text nodes or setAttribute on fixed attribute names, and every href/src is a fixed prefix plus a numeric id. Found instead: Drogon 1.9.13 serves static files from its working directory by default (document root "./", extensions incl. html, js, svg, png, jpg, jpeg, matched case-insensitively), and :8080 listens on 0.0.0.0, so when run from the repo root it serves sample-receipts/ photos to the LAN without a login. Fixed on 2026-12-26 (below).
 
 ## 2026-11-21 (adjustments named in the prompt; build dir repaired)
 

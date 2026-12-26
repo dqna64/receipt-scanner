@@ -39,6 +39,12 @@ struct ScannedItem {
   std::vector<int> appliesTo{};
 };
 
+// A printed number that identifies the transaction, such as an invoice or receipt number.
+struct ScannedIdentifier {
+  std::optional<std::string> label{}; // as printed beside it ("Tax Invoice No."), if anything is
+  std::string value{};                // as printed
+};
+
 // Amounts are *_cents in the spec's unit: 1/100 of the main unit for every currency.
 struct ScanResult {
   std::string kind; // purchase | refund | income -- the document types the scanner classifies
@@ -48,6 +54,7 @@ struct ScanResult {
   std::optional<std::string> storeNameRaw;
   std::optional<std::string> purchaseDate; // YYYY-MM-DD
   std::vector<ScannedItem> items;
+  std::vector<ScannedIdentifier> identifiers;
   nlohmann::json raw; // the provider's raw response, stored as receipts.raw_ocr_json
 };
 

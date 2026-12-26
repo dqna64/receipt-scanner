@@ -56,6 +56,11 @@ nlohmann::json purchaseOutput() {
       {"merchant", "Woolworths"},
       {"store_name_raw", "WOOLWORTHS METRO 1234"},
       {"purchase_date", "2026-10-01"},
+      {"identifiers", nlohmann::json::array({
+           {{"label", "Tax Invoice No."}, {"value", "INV-20418"}},
+           {{"label", nullptr}, {"value", "0043 7781 2290"}},
+           {{"label", "Order"}, {"value", " "}},
+       })},
       {"items",
        nlohmann::json::array({
            {{"name", "Bananas"}, {"quantity", 2}, {"unit_price", 2.18}, {"amount", 4.35},
@@ -184,6 +189,11 @@ TEST_CASE("anthropic: a reply is parsed into cents, skipping the thinking block"
   CHECK(result.merchant == "Woolworths");
   CHECK(result.storeNameRaw == "WOOLWORTHS METRO 1234");
   CHECK(result.purchaseDate == "2026-10-01");
+  REQUIRE(result.identifiers.size() == 2); // the blank value is dropped
+  CHECK(result.identifiers[0].label == "Tax Invoice No.");
+  CHECK(result.identifiers[0].value == "INV-20418");
+  CHECK_FALSE(result.identifiers[1].label);
+  CHECK(result.identifiers[1].value == "0043 7781 2290"); // as printed; Postgres normalizes it
   // The negative "Member saving" line stays negative; a blank name and a zero quantity become empty.
   REQUIRE(result.items.size() == 3);
   CHECK(result.items[0].amountCents == 435); // 4.35 * 100 is 434.999... in binary floating point

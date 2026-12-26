@@ -38,6 +38,7 @@ using receipt_scanner::scan::FakeScanProvider;
 using receipt_scanner::scan::PgTrgmMerchantMatcher;
 using receipt_scanner::scan::ScanContext;
 using receipt_scanner::scan::ScanError;
+using receipt_scanner::scan::ScannedIdentifier;
 using receipt_scanner::scan::ScannedItem;
 using receipt_scanner::scan::ScanResult;
 using receipt_scanner::scan::ScanWorker;
@@ -386,6 +387,56 @@ TEST_CASE("worker: scan_diff names only the fields that contradict the record; a
     auto matched = co_await service.getReceipt(userId, receiptId);
     CHECK(matched->isConfirmed);
     CHECK_FALSE(matched->scanDiff.has_value());
+  }());
+}
+
+TEST_CASE("worker: identifiers are stored normalized, and each scan replaces them, reviewed or not", "[scan]") {
+  auto service = receiptService();
+  int scans = 0;
+  FakeScanProvider provider([&](const std::vector<std::string> &, const ScanContext &context) -> drogon::Task<ScanResult> {
+    ++scans;
+    auto r = result(context, 2350, "Woolworths", "2026-10-01");
+    if (scans == 1) {
+      r.identifiers.push_back(ScannedIdentifier{"Tax Invoice No.", "INV-20418"});
+      r.identifiers.push_back(ScannedIdentifier{"Ref", "inv 20418"}); // the same number again
+      r.identifiers.push_back(ScannedIdentifier{std::nullopt, "0043 7781 2290"});
+      r.identifiers.push_back(ScannedIdentifier{"Order", "---"});
+      r.identifiers.push_back(ScannedIdentifier{"Booking ref", "QXKZTP"});
+      r.identifiers.push_back(ScannedIdentifier{"Barcode", std::string(101, '7')});
+    } else {
+      r.identifiers.push_back(ScannedIdentifier{"Receipt", "#991-A"});
+    }
+    co_return r;
+  });
+  RecordingNotifier notifier;
+  auto worker = makeWorker(provider, notifier);
+  const std::string stored =
+      "SELECT string_agg(coalesce(label, '-') || '=' || value || '=' || value_normalized, '; ' ORDER BY value_normalized) "
+      "FROM receipt_identifiers WHERE receipt_id = $1";
+
+  drogon::sync_wait([&]() -> drogon::Task<> {
+    co_await ensureBucketExists();
+    co_await wipe();
+    auto userId = co_await registerUser("identifiers@example.com");
+    auto upload = co_await service.uploadReceipt(userId, oneImage(readFixture("tiny.png")), false);
+    const auto receiptId = std::get<int64_t>(upload);
+
+    co_await worker.tick();
+    auto first = co_await text(stored, receiptId);
+    CHECK(first == "-=0043 7781 2290=004377812290; Tax Invoice No.=INV-20418=INV20418; Booking ref=QXKZTP=QXKZTP");
+
+    auto review = body(R"({"reviewed": true})");
+    co_await service.updateReceipt(userId, receiptId, review);
+    co_await service.addImages(userId, receiptId, oneImage(readFixture("small.webp")), false);
+    co_await worker.tick();
+    auto second = co_await text(stored, receiptId);
+    CHECK(second == "Receipt=#991-A=991A");
+    auto receipt = co_await service.getReceipt(userId, receiptId);
+    CHECK(receipt->isConfirmed); // identifiers are never compared with the record
+
+    co_await service.deleteReceipt(userId, receiptId);
+    auto left = co_await scalar("SELECT count(*) FROM receipt_identifiers WHERE receipt_id = $1", receiptId);
+    CHECK(left == 0);
   }());
 }
 

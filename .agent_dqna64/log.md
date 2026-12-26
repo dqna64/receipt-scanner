@@ -30,7 +30,8 @@ A context-compaction continuation gets a NEW session id — the 2026-07-11 row c
 ## 2026-12-27
 
 - Verify-scan compares dates exactly (user, 56a). The 3-day tolerance kept a wrong recorded date silently. MATCH_DATE_DAYS is removed.
-- Dedupe redesigned on paper (user, 57a): no fixed date window; three match rules, plus a planned receipt_identifiers table (the user checked that enough sample receipts print a usable number, 58b). Rejected a `type` column: there is no standard set of types, and matching would never read it. See spec Dedupe.
+- Dedupe redesigned on paper (user, 57a): no fixed date window; three match rules, plus a planned receipt_identifiers table (the user checked that enough sample receipts print a usable number, 58b).
+- receipt_identifiers built (user, 58a): the scanner returns label + value, the worker replaces them on every scan. The golden harness scores them once cases carry an "identifiers" list. Rejected a `type` column: there is no standard set of types, and matching would never read it. See spec Dedupe.
 
 ## 2026-12-26 (static file exposure fixed)
 

@@ -196,6 +196,21 @@ CREATE INDEX idx_receipt_images_receipt_id ON receipt_images(receipt_id);
 -- scoping by user_id means the conflict check can't leak another account's receipt existence.
 CREATE INDEX idx_receipt_images_dup_check ON receipt_images(user_id, image_sha256);
 
+-- Numbers printed on a receipt that identify its one transaction (invoice, receipt, order no.),
+-- from the latest scan. Two receipts from one merchant that share value_normalized are probably the
+-- same transaction. label and value are as printed; there is no type, because no standard set exists.
+CREATE TABLE receipt_identifiers (
+  receipt_id BIGINT NOT NULL,
+  user_id BIGINT NOT NULL,
+  label TEXT,
+  value TEXT NOT NULL,
+  value_normalized TEXT NOT NULL GENERATED ALWAYS AS (upper(regexp_replace(value, '[^A-Za-z0-9]', '', 'g'))) STORED,
+  PRIMARY KEY (receipt_id, value_normalized),
+  CONSTRAINT fk_receipt_identifiers_receipt
+    FOREIGN KEY (receipt_id, user_id) REFERENCES receipts(id, user_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_receipt_identifiers_match ON receipt_identifiers(user_id, value_normalized);
+
 -- Load-bearing for categorization (decided 2a): manual/quick-add entry auto-creates one
 -- implicit item per receipt, so category breakdown stays item-sourced everywhere. Item
 -- REVIEW stays optional; item EXISTENCE does not.
@@ -318,6 +333,7 @@ DROP VIEW IF EXISTS v_receipt_state;
 DROP TABLE IF EXISTS item_attributions;
 DROP TABLE IF EXISTS item_tags;
 DROP TABLE IF EXISTS items;
+DROP TABLE IF EXISTS receipt_identifiers;
 DROP TABLE IF EXISTS receipt_images;
 
 ALTER TABLE recurring_transactions DROP CONSTRAINT IF EXISTS fk_recurring_purchase_receipt;

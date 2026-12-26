@@ -69,6 +69,12 @@ const std::string &systemPrompt() {
            "- purchase_date: the transaction date as YYYY-MM-DD. Read ambiguous numeric dates day-first "
            "(03/04/2026 is 3 April 2026) unless the document is from a country that writes month-first. Null if "
            "no date is printed.\n"
+           "- identifiers: the printed numbers that identify this one transaction, such as an invoice, receipt, "
+           "docket, order, booking or transaction number. For each, the label printed with it (null if none) and "
+           "the value exactly as printed. On a refund, include the original purchase's number if it is shown. "
+           "Leave out every number that would be the same on another transaction: ABN or tax registration, "
+           "store, register, terminal, staff, phone, card, customer account, membership and loyalty numbers. "
+           "Leave out a number you can't read in full. Empty if there are none.\n"
            "- unreadable_reason: null normally. If the images don't show one of the document types above, or the "
            "total cannot be read (too blurry, cut off), a short reason; still fill in what you can. Items that "
            "can't all be read, or that don't add up to the total (some out of frame), are not a reason: return "
@@ -196,6 +202,11 @@ nlohmann::json outputSchema(const ScanContext &context) {
     item["tags"] = {{"type", "array"}, {"items", {{"type", "string"}, {"enum", context.tags}}}};
   }
 
+  nlohmann::json identifier = {
+      {"label", nullable({{"type", "string"}})},
+      {"value", {{"type", "string"}}},
+  };
+
   nlohmann::json properties = {
       {"unreadable_reason", nullable({{"type", "string"}})},
       {"currency", {{"type", "string"}}},
@@ -203,6 +214,7 @@ nlohmann::json outputSchema(const ScanContext &context) {
       {"merchant", nullable({{"type", "string"}})},
       {"store_name_raw", nullable({{"type", "string"}})},
       {"purchase_date", nullable({{"type", "string"}, {"format", "date"}})},
+      {"identifiers", {{"type", "array"}, {"items", objectSchema(std::move(identifier))}}},
       {"items", {{"type", "array"}, {"items", objectSchema(std::move(item))}}},
   };
   if (!context.knownKind) {
@@ -401,6 +413,11 @@ ScanResult AnthropicScanProvider::parseResponse(const std::string &body, const S
     result.merchant = optText(output, "merchant");
     result.storeNameRaw = optText(output, "store_name_raw");
     result.purchaseDate = optText(output, "purchase_date");
+    for (const auto &printed : output.at("identifiers")) {
+      if (auto value = optText(printed, "value")) {
+        result.identifiers.push_back({optText(printed, "label"), std::move(*value)});
+      }
+    }
     for (const auto &line : output.at("items")) {
       auto item = toItem(line);
       // Returned lines on a refund docket are printed negative: keep their magnitude. On any other

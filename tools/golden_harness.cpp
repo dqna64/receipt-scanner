@@ -16,6 +16,8 @@
 // --no-notes leaves them out, to measure what they change.
 // An item may also carry "quantity" (null: the line prints none) and, for an adjustment such as a
 // surcharge or a deal, "applies_to": the names of the items in the same case that it applies to.
+// "identifiers" lists the document numbers that the scan should find, as printed; each is scored as
+// found or not, ignoring case and punctuation. A scanned one that isn't on the list is reported.
 // Scanned items are paired with labelled ones by amount; each pair's category, and quantity and
 // applies_to where labelled, is scored, and the share of labelled items found is reported. A
 // scanned item that applies to others without such a label is reported but not scored. Item
@@ -120,12 +122,17 @@ nlohmann::json asExpected(const ScanResult &result) {
     }
     items.push_back(std::move(line));
   }
+  nlohmann::json identifiers = nlohmann::json::array();
+  for (const auto &identifier : result.identifiers) {
+    identifiers.push_back(identifier.value);
+  }
   return {
       {"kind", result.kind},
       {"total", static_cast<double>(result.totalCents) / 100},
       {"currency", result.currency},
       {"purchase_date", orNull(result.purchaseDate)},
       {"merchant", orNull(result.merchant)},
+      {"identifiers", std::move(identifiers)},
       {"items", std::move(items)},
   };
 }
@@ -289,6 +296,24 @@ int main(int argc, char **argv) {
       const auto &want = expected["merchant"];
       score("merchant", result && (want.is_null() ? !result->merchant : merchantMatches(want, result->merchant)),
             result ? result->merchant.value_or("null") : "-");
+    }
+    if (expected.contains("identifiers")) {
+      std::map<std::string, std::string> got; // squashed -> as scanned
+      for (const auto &identifier : result ? result->identifiers : decltype(result->identifiers){}) {
+        got.emplace(squash(identifier.value), identifier.value);
+      }
+      for (const auto &want : expected["identifiers"]) {
+        auto &tally = tallies[group]["identifiers"];
+        ++tally.total;
+        if (got.erase(squash(want.get<std::string>())) > 0) {
+          ++tally.correct;
+        } else {
+          misses.push_back("identifier " + want.dump() + " not found");
+        }
+      }
+      for (const auto &[_, value] : got) {
+        misses.push_back("unlabelled identifier \"" + value + "\"");
+      }
     }
     if (expected.contains("items")) {
       // Pair each labelled item with an unused scanned item of the same amount, preferring the

@@ -31,6 +31,8 @@ A context-compaction continuation gets a NEW session id — the 2026-07-11 row c
 
 - Step 14, the duplicate check, is built and reviewed (user, 69b, 71a). Matches are computed on read by the three rules in spec Dedupe. Verify scans and merges share one field comparison (FieldComparison), so a merge that contradicts a reviewed receipt shows the same diff as a verify scan. "Keep both" is not stored.
 - Lesson: a lazy-loaded image whose width is still zero is never fetched, so the match card's photos load eagerly.
+- The match card also offers a merge when both receipts have photos (user, 71b).
+- The pre-push tests run in 6 parallel shards on the VPS, each with its own database (user, 71c). CI still runs plain ctest.
 
 ## 2026-12-27
 

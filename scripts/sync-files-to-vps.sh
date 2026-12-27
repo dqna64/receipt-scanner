@@ -55,7 +55,7 @@ main() {
   cmake --preset dev >/dev/null
   if [ "$2" = test ]; then
     cmake --build --preset dev
-    ctest --preset dev
+    scripts/run-tests-in-shards.sh
     return
   fi
 

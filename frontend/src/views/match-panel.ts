@@ -41,23 +41,24 @@ export function matchPanel(receipt: Receipt, { suggest, keptApart, merge, discar
     return element;
   }
 
-  // Photos on both sides mean one of them is a repeat, so this one can go. If the other has none,
-  // or the user asked to combine the two, they merge.
+  // Photos on both sides usually mean that one is a repeat, so this one can go; merging is there for
+  // two photos that each show a part of one receipt. If the other has no photo, or the user asked to
+  // combine the two, merging is the likely action.
   function buttons(match: ReceiptMatch, dismiss: () => void): (HTMLElement | false)[] {
     const other = match.receipt;
-    const canMerge = match.image_ids.length === 0 || match.suggested;
+    const repeat = match.image_ids.length > 0 && !match.suggested;
     const likely = match.similar_total || match.suggested;
     const primary = (on: boolean): string => (on ? 'primary' : '');
     const mergeButton = (label: string, target: number, source: number): HTMLElement =>
-      h('button', { type: 'button', class: primary(likely), onclick: () => merge(target, source) }, label);
+      h('button', { type: 'button', class: primary(likely && !repeat), onclick: () => merge(target, source) }, label);
     return [
       h('button', { type: 'button', class: primary(!likely), onclick: dismiss }, 'Keep both'),
-      !canMerge && !receipt.reviewed_at &&
+      repeat && !receipt.reviewed_at &&
         h('button', { type: 'button', class: primary(likely), onclick: discard }, 'Discard this one'),
       // The merged-in receipt is deleted, so it has to be one that nobody has reviewed.
-      canMerge && !receipt.reviewed_at && mergeButton('Merge this into it', other.id, receipt.id),
-      canMerge && !!receipt.reviewed_at && !other.reviewed_at && mergeButton('Merge it into this one', receipt.id, other.id),
-      canMerge && !!receipt.reviewed_at && !!other.reviewed_at &&
+      !receipt.reviewed_at && mergeButton('Merge this into it', other.id, receipt.id),
+      !!receipt.reviewed_at && !other.reviewed_at && mergeButton('Merge it into this one', receipt.id, other.id),
+      !!receipt.reviewed_at && !!other.reviewed_at &&
         h('span', { class: 'muted small' }, 'Both are reviewed, so they can’t be merged. Delete one instead.'),
     ];
   }

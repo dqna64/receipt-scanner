@@ -16,6 +16,19 @@ using receipts::Item;
 using receipts::ItemService;
 
 nlohmann::json toJson(const Item &item) {
+  nlohmann::json targets = nlohmann::json::array();
+  for (const auto &target : item.targets) {
+    targets.push_back({
+        {"id", target.id},
+        {"receipt_id", target.receiptId},
+        {"name", nullable(target.name)},
+        {"amount_cents", target.amountCents},
+        {"category_id", nullable(target.categoryId)},
+        {"merchant", nullable(target.merchant)},
+        {"purchase_date", nullable(target.purchaseDate)},
+        {"currency", target.currency},
+    });
+  }
   return nlohmann::json{
       {"id", item.id},
       {"receipt_id", item.receiptId},
@@ -26,6 +39,7 @@ nlohmann::json toJson(const Item &item) {
       {"category_id", nullable(item.categoryId)},
       {"tag_ids", item.tagIds},
       {"target_item_ids", item.targetItemIds},
+      {"targets", std::move(targets)},
   };
 }
 

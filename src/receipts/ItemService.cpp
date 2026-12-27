@@ -26,6 +26,7 @@ Item rowToItem(const drogon::orm::Row &row) {
       optInt(row, "category_id"),
       {},
       {},
+      {},
   };
 }
 
@@ -70,12 +71,39 @@ drogon::Task<std::vector<int64_t>> targetIdsFor(drogon::orm::DbClientPtr db, int
   co_return ids;
 }
 
+// The attribution links matching `where` (on a = the link, i = the attributed item), one row per
+// target; addTarget() reads a row.
+std::string targetSelect(const std::string &where) {
+  return "SELECT a.item_id, t.id, t.receipt_id, t.name, t.amount_cents, t.category_id, "
+         "COALESCE(r.merchant, r.store_name_raw) AS merchant, r.purchase_date::text AS purchase_date, r.currency "
+         "FROM item_attributions a JOIN items i ON i.id = a.item_id JOIN items t ON t.id = a.target_item_id "
+         "JOIN receipts r ON r.id = t.receipt_id WHERE " +
+         where + " ORDER BY a.item_id, t.id";
+}
+
+void addTarget(Item &item, const drogon::orm::Row &row) {
+  item.targets.push_back(ItemTarget{
+      row["id"].as<int64_t>(),
+      row["receipt_id"].as<int64_t>(),
+      optString(row, "name"),
+      row["amount_cents"].as<int64_t>(),
+      optInt(row, "category_id"),
+      optString(row, "merchant"),
+      optString(row, "purchase_date"),
+      row["currency"].as<std::string>(),
+  });
+  item.targetItemIds.push_back(item.targets.back().id);
+}
+
 // Reads an item back with its tags and targets -- the response body of create/update.
 drogon::Task<Item> fetchItem(drogon::orm::DbClientPtr db, int64_t itemId) {
   auto result = co_await db->execSqlCoro(std::string("SELECT ") + kItemColumns + " FROM items WHERE id = $1", itemId);
   auto item = rowToItem(result[0]);
   item.tagIds = co_await tagIdsFor(db, itemId);
-  item.targetItemIds = co_await targetIdsFor(db, itemId);
+  auto targetRows = co_await db->execSqlCoro(targetSelect("a.item_id = $1"), itemId);
+  for (const auto &row : targetRows) {
+    addTarget(item, row);
+  }
   co_return item;
 }
 
@@ -142,6 +170,21 @@ drogon::Task<> ItemService::replaceTargets(const std::shared_ptr<drogon::orm::Tr
         "INSERT INTO item_attributions (user_id, item_id, target_item_id) VALUES ($1, $2, $3)", userId, itemId,
         targetId);
   }
+  if (!targetIds.empty()) {
+    co_await requireSameCurrencyLinks(transaction, receiptId);
+  }
+}
+
+drogon::Task<> ItemService::requireSameCurrencyLinks(const std::shared_ptr<drogon::orm::Transaction> &transaction,
+                                                     int64_t receiptId) {
+  auto mixed = co_await transaction->execSqlCoro(
+      "SELECT 1 FROM item_attributions a JOIN items i ON i.id = a.item_id JOIN items t ON t.id = a.target_item_id "
+      "JOIN receipts ir ON ir.id = i.receipt_id JOIN receipts tr ON tr.id = t.receipt_id "
+      "WHERE (i.receipt_id = $1 OR t.receipt_id = $1) AND ir.currency <> tr.currency LIMIT 1",
+      receiptId);
+  if (!mixed.empty()) {
+    throw ValidationError("items on receipts in different currencies can't be linked -- remove the link first");
+  }
 }
 
 drogon::Task<> ItemService::requireCategoryFitsKind(const std::shared_ptr<drogon::orm::Transaction> &transaction,
@@ -191,22 +234,22 @@ drogon::Task<std::vector<Item>> ItemService::list(int64_t userId, int64_t receip
   for (const auto &row : tagRows) {
     tagsByItem[row["item_id"].as<int64_t>()].push_back(row["tag_id"].as<int64_t>());
   }
-  auto targetRows = co_await db_->execSqlCoro(
-      "SELECT a.item_id, a.target_item_id FROM item_attributions a JOIN items i ON i.id = a.item_id "
-      "WHERE i.receipt_id = $1 ORDER BY a.target_item_id",
-      receiptId);
-  std::map<int64_t, std::vector<int64_t>> targetsByItem;
-  for (const auto &row : targetRows) {
-    targetsByItem[row["item_id"].as<int64_t>()].push_back(row["target_item_id"].as<int64_t>());
-  }
+  auto targetRows = co_await db_->execSqlCoro(targetSelect("i.receipt_id = $1"), receiptId);
 
   std::vector<Item> items;
+  std::map<int64_t, size_t> indexById;
   items.reserve(rows.size());
   for (const auto &row : rows) {
     auto item = rowToItem(row);
     item.tagIds = tagsByItem[item.id];
-    item.targetItemIds = targetsByItem[item.id];
+    indexById[item.id] = items.size();
     items.push_back(std::move(item));
+  }
+  for (const auto &row : targetRows) {
+    // An item added between the queries has links here but isn't in the list.
+    if (auto found = indexById.find(row["item_id"].as<int64_t>()); found != indexById.end()) {
+      addTarget(items[found->second], row);
+    }
   }
   co_return items;
 }

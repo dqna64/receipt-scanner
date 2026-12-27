@@ -2,8 +2,9 @@ import { api } from '../api';
 import { centsText, formatMoney, h, messageOf, parseCents } from '../dom';
 import { loadRefData, type RefData } from '../refdata';
 import { isBusy, statusOf } from '../status';
-import type { ImageRef, Item, Kind, KindRules, Receipt } from '../types';
+import type { ImageRef, Item, ItemTarget, Kind, KindRules, Receipt } from '../types';
 import { uploadAsOne } from '../upload-flow';
+import { describeTarget, otherReceiptsPicker } from './target-picker';
 
 const POLL_MS = 2500;
 
@@ -18,7 +19,7 @@ interface DraftItem {
   categoryId: number | null;
   tagIds: number[];
   targetKeys: number[]; // targets on this receipt, by row key
-  foreignTargetIds: number[]; // targets on other receipts, kept as they are
+  foreignTargets: ItemTarget[]; // targets on other receipts
   deleted: boolean;
 }
 
@@ -131,15 +132,15 @@ export function reviewView(
       categoryId: item.category_id,
       tagIds: [...item.tag_ids],
       targetKeys: [],
-      foreignTargetIds: [],
+      foreignTargets: [],
       deleted: false,
     }));
     const keyOfId = new Map(rows.flatMap((row) => (row.saved ? [[row.saved.id, row.key] as const] : [])));
     for (const row of rows) {
-      for (const target of row.saved?.target_item_ids ?? []) {
-        const key = keyOfId.get(target);
+      for (const target of row.saved?.targets ?? []) {
+        const key = keyOfId.get(target.id);
         if (key) row.targetKeys.push(key);
-        else row.foreignTargetIds.push(target);
+        else row.foreignTargets.push(target);
       }
     }
     const live = (): DraftItem[] => rows.filter((row) => !row.deleted);
@@ -150,6 +151,8 @@ export function reviewView(
     const itemList = h('ul', { class: 'items' });
     const sum = h('p', { class: 'small', role: 'status' });
     const status = h('p', { class: 'muted small', role: 'status' });
+
+    const draftCurrency = (): string => draft.currency.trim().toUpperCase();
 
     // ---- receipt fields ----
 
@@ -262,12 +265,14 @@ export function reviewView(
       return [[null, 'Uncategorized'], ...fitting.map((c): [number, string] => [c.id, c.name])];
     }
 
-    function targetLabel(row: DraftItem): string | false {
-      const names = row.targetKeys.map((key) => rowByKey(key)?.name || 'an item');
-      if (row.foreignTargetIds.length) {
-        names.push(`${row.foreignTargetIds.length} item(s) on other receipts`);
-      }
-      return names.length > 0 && `For: ${names.join(', ')}`;
+    // "For: ..." with each item on another receipt linking to that receipt, in a new tab so that
+    // unsaved edits here survive.
+    function targetLabel(row: DraftItem): HTMLElement | false {
+      const names: (string | HTMLElement)[] = row.targetKeys.map((key) => rowByKey(key)?.name || 'an item');
+      names.push(...row.foreignTargets.map((target) =>
+        h('a', { href: `#/receipts/${target.receipt_id}`, target: '_blank' }, describeTarget(target))));
+      return names.length > 0 &&
+        h('p', { class: 'muted small' }, 'For: ', ...names.flatMap((name, i) => (i ? [', ', name] : [name])));
     }
 
     function itemRow(row: DraftItem): HTMLLIElement {
@@ -292,7 +297,7 @@ export function reviewView(
           h('button', { class: 'link', type: 'button', onclick: () => pickTargets(row) }, 'For…'),
           h('button', { class: 'link danger', type: 'button', 'aria-label': 'Remove item', onclick: () => removeRow(row) },
             'Remove')),
-        targetLabel(row) && h('p', { class: 'muted small' }, targetLabel(row)),
+        targetLabel(row),
         tags);
     }
 
@@ -311,20 +316,24 @@ export function reviewView(
 
     function addRow(): void {
       rows.push({ key: nextKey++, saved: null, name: '', amount: '', quantity: '', categoryId: null, tagIds: [],
-                  targetKeys: [], foreignTargetIds: [], deleted: false });
+                  targetKeys: [], foreignTargets: [], deleted: false });
       renderItems();
       itemList.querySelector<HTMLInputElement>('li:last-child input')?.focus();
     }
 
-    // The attribution picker for this receipt's own items (spec Item attribution): a target has a
-    // positive amount and no targets of its own, and an item that is a target can't have targets.
+    // The attribution picker (spec Item attribution): this receipt's own items, then items on other
+    // reviewed receipts, which lead for a refund or reimbursement. A target has a positive amount and
+    // no targets of its own, and an item that is a target can't have targets.
     function pickTargets(row: DraftItem): void {
       const dialog = h('dialog', { class: 'dialog' });
       const done = (): void => { dialog.close(); dialog.remove(); };
       const isTarget = live().some((other) => other.targetKeys.includes(row.key));
       const candidates = live().filter((other) => other !== row && (parseCents(other.amount) ?? 0) > 0 &&
-                                                  other.targetKeys.length === 0 && other.foreignTargetIds.length === 0);
+                                                  other.targetKeys.length === 0 && other.foreignTargets.length === 0);
       const boxes = candidates.map((other) => [other, h('input', { type: 'checkbox', checked: row.targetKeys.includes(other.key) })] as const);
+      const paysBack = draft.kind === 'refund' || draft.kind === 'reimbursement';
+      const others = isTarget ? null
+        : otherReceiptsPicker({ receiptId: id, merchant: draft.merchant, currency: draftCurrency(), initial: row.foreignTargets });
       dialog.append(
         h('h2', {}, `What was “${row.name || 'this item'}” for?`),
         isTarget
@@ -333,21 +342,36 @@ export function reviewView(
               h('p', { class: 'muted small' },
                 'Pick the items this charge, discount or payment was for. Its amount is shared across them in the ' +
                 'attributed view of spending.'),
+              others && h('details', { open: paysBack || row.foreignTargets.length > 0 },
+                h('summary', {}, 'Items on other receipts'), others.element),
+              h('h3', {}, 'Items on this receipt'),
               candidates.length
                 ? boxes.map(([other, box]) => h('label', { class: 'check' }, box,
                     `${other.name || 'Unnamed'} (${formatMoney(parseCents(other.amount) ?? 0, draft.currency)})`))
                 : h('p', { class: 'muted' }, 'No other item on this receipt can be picked.'),
-              h('button', { type: 'button', class: 'link', onclick: () => boxes.forEach(([, box]) => (box.checked = true)) },
+              boxes.length > 1 && h('button', { type: 'button', class: 'link',
+                                                onclick: () => boxes.forEach(([, box]) => (box.checked = true)) },
                 'Select all')),
         h('div', { class: 'actions' },
           h('button', { type: 'button', onclick: done }, 'Cancel'),
           !isTarget && h('button', { type: 'button', class: 'primary', onclick: () => {
             row.targetKeys = boxes.filter(([, box]) => box.checked).map(([other]) => other.key);
+            row.foreignTargets = others?.chosen() ?? [];
+            if (paysBack) row.categoryId ??= sharedCategory(row.foreignTargets);
             done();
             renderItems();
           } }, 'Done')));
       document.body.append(dialog);
       dialog.showModal();
+    }
+
+    // The category that all the targets have, if it fits this receipt's kind. Money paid back then
+    // nets against what it was spent on, in the breakdown by each item's own category too.
+    function sharedCategory(targets: ItemTarget[]): number | null {
+      const ids = new Set(targets.map((target) => target.category_id));
+      const [only] = ids;
+      const category = ids.size === 1 ? ref.categories.find((c) => c.id === only) : undefined;
+      return category?.is_income === rulesOf(draft.kind).uses_income_categories ? category.id : null;
     }
 
     function updateSum(): void {
@@ -412,6 +436,18 @@ export function reviewView(
         JSON.stringify(value) !== JSON.stringify(was[key])));
     }
 
+    // The server refuses a link between receipts in two currencies. Checked before anything is saved.
+    function requireSameCurrencyTargets(): void {
+      const currency = draftCurrency();
+      for (const row of live()) {
+        const other = row.foreignTargets.find((target) => target.currency !== currency);
+        if (other) {
+          throw new Error(`“${row.name || 'An item'}” is linked to ${describeTarget(other)}, which is in ` +
+            `${other.currency}, but this receipt is in ${currency}. Remove the link under “For…” first.`);
+        }
+      }
+    }
+
     // The server's copy of a row that save() has already written. Throws, and save() shows the
     // message, if the row has none, rather than sending "null" as an item id.
     function savedOf(row: DraftItem | undefined): Item {
@@ -422,12 +458,23 @@ export function reviewView(
     // Saves in an order the server's rules accept: the receipt first (a kind change decides which
     // categories fit), then deletions, new rows, field edits, and last the targets, which may
     // name rows that only now have ids. Rows whose targets are cleared go before rows that gain
-    // them, so an item can stop having targets before it becomes one.
+    // them, so an item can stop having targets before it becomes one. A currency change is the
+    // exception: the links it would make invalid have to go before the receipt is saved.
     async function save(markReviewed: boolean): Promise<void> {
+      requireSameCurrencyTargets();
       const receiptBody = receiptChanges();
       const itemBodies = new Map(live().map((row) => [row, itemChanges(row)]));
       setBusy(true, 'Saving…');
       try {
+        if ('currency' in receiptBody) {
+          for (const row of rows) {
+            if (!row.saved) continue;
+            const kept = row.saved.targets.filter((t) => t.receipt_id === id || t.currency === draftCurrency());
+            if (kept.length === row.saved.targets.length) continue;
+            row.saved = await api<Item>(`/receipts/${id}/items/${row.saved.id}`,
+              { method: 'PATCH', json: { target_item_ids: kept.map((t) => t.id) } });
+          }
+        }
         if (Object.keys(receiptBody).length) {
           await api(`/receipts/${id}`, { method: 'PATCH', json: receiptBody });
         }
@@ -443,7 +490,7 @@ export function reviewView(
           }
         }
         const wanted = (row: DraftItem): number[] =>
-          [...row.targetKeys.map((key) => savedOf(rowByKey(key)).id), ...row.foreignTargetIds].sort((a, b) => a - b);
+          [...row.targetKeys.map((key) => savedOf(rowByKey(key)).id), ...row.foreignTargets.map((target) => target.id)].sort((a, b) => a - b);
         const changed = rows.filter((row) =>
           JSON.stringify(wanted(row)) !== JSON.stringify(savedOf(row).target_item_ids));
         changed.sort((a, b) => wanted(a).length - wanted(b).length);

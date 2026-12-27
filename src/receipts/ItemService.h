@@ -15,6 +15,18 @@
 
 namespace receipt_scanner::receipts {
 
+// An item that another item is attributed to, with enough of its receipt to name it to the user.
+struct ItemTarget {
+  int64_t id;
+  int64_t receiptId;
+  std::optional<std::string> name;
+  int64_t amountCents;
+  std::optional<int64_t> categoryId;
+  std::optional<std::string> merchant; // the receipt's merchant, else its raw store name
+  std::optional<std::string> purchaseDate;
+  std::string currency;
+};
+
 struct Item {
   int64_t id;
   int64_t receiptId;
@@ -25,6 +37,7 @@ struct Item {
   std::optional<int64_t> categoryId;
   std::vector<int64_t> tagIds;
   std::vector<int64_t> targetItemIds; // ascending
+  std::vector<ItemTarget> targets;    // the same items, in the same order
 };
 
 // Every method resolves the receipt under userId first (missing or not-owned ->
@@ -36,7 +49,8 @@ struct Item {
 // Attribution rules (spec Item attribution), all ValidationError: a target is one of userId's
 // items, on the same receipt or on a reviewed one (an extraction rescan replaces an unreviewed
 // receipt's items, which would drop the link), with a positive amount (the attributed view splits
-// by target amounts); an item with targets is never a target itself (no chains, so no cycles);
+// by target amounts) and in the item's own currency (amounts in two currencies can't be split or
+// netted); an item with targets is never a target itself (no chains, so no cycles);
 // and an item that is a target keeps a positive amount.
 class ItemService {
 public:
@@ -61,6 +75,11 @@ public:
   // concurrent edits can't build a chain between them. Also used by the scan worker.
   static drogon::Task<> replaceTargets(const std::shared_ptr<drogon::orm::Transaction> &transaction, int64_t userId,
                                        int64_t receiptId, int64_t itemId, const std::vector<int64_t> &targetIds);
+  // Throws ValidationError if an attribution link to or from receiptId's items joins two currencies.
+  // Call it after writing the change and with the items locked, so that a link and a currency edit
+  // made at the same time can't both pass. Also used by ReceiptService::updateReceipt.
+  static drogon::Task<> requireSameCurrencyLinks(const std::shared_ptr<drogon::orm::Transaction> &transaction,
+                                                 int64_t receiptId);
   // Throws ValidationError unless categoryId is userId's and its expense/income side fits kind.
   static drogon::Task<> requireCategoryFitsKind(const std::shared_ptr<drogon::orm::Transaction> &transaction,
                                                 int64_t userId, int64_t categoryId, const std::string &kind);

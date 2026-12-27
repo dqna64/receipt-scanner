@@ -51,6 +51,18 @@ export interface ScannerNotes {
   scanner_notes: string;
 }
 
+// An item that another item was incurred for, with what names it: its receipt's merchant and date.
+export interface ItemTarget {
+  id: number;
+  receipt_id: number;
+  name: string | null;
+  amount_cents: number;
+  category_id: number | null;
+  merchant: string | null;
+  purchase_date: string | null;
+  currency: string;
+}
+
 // GET /receipts/:id/items (ItemController toJson). Amounts are signed integer cents.
 export interface Item {
   id: number;
@@ -61,7 +73,8 @@ export interface Item {
   amount_cents: number;
   category_id: number | null;
   tag_ids: number[];
-  target_item_ids: number[]; // the items this one was incurred for, ascending
+  target_item_ids: number[]; // the items this one was incurred for, ascending; what a PATCH sends
+  targets: ItemTarget[]; // the same items, described
 }
 
 export interface Category {

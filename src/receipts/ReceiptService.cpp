@@ -315,6 +315,7 @@ drogon::Task<ReceiptSummary> ReceiptService::updateReceipt(int64_t userId, int64
     }
     auto r = rowToEditable(current[0]);
     const bool wasIncomeSide = rulesFor(r.kind).usesIncomeCategories;
+    const auto oldCurrency = r.currency;
     bool markReviewed = false;
     applyReceiptPatch(r, body, markReviewed);
 
@@ -339,6 +340,12 @@ drogon::Task<ReceiptSummary> ReceiptService::updateReceipt(int64_t userId, int64
       }
     }
 
+    const bool currencyChanged = r.currency != oldCurrency;
+    if (currencyChanged) {
+      // Holds off a concurrent ItemService::replaceTargets, which locks both ends of a link.
+      co_await transaction->execSqlCoro("SELECT id FROM items WHERE receipt_id = $1 ORDER BY id FOR UPDATE", receiptId);
+    }
+
     const auto audEquivalent = audEquivalentCents(r.totalCents, r.fxRateToAud);
     co_await transaction->execSqlCoro(
         "UPDATE receipts SET kind = $1, direction = $2, total_cents = $3, currency = $4, merchant = $5, "
@@ -347,6 +354,9 @@ drogon::Task<ReceiptSummary> ReceiptService::updateReceipt(int64_t userId, int64
         "reviewed_at = CASE WHEN $13 THEN now() ELSE reviewed_at END WHERE id = $14",
         r.kind, r.direction, r.totalCents, r.currency, r.merchant, r.storeNameRaw, r.purchaseDate, r.paymentMethodId,
         r.taxDeductible, r.note, r.fxRateToAud, audEquivalent, markReviewed, receiptId);
+    if (currencyChanged) {
+      co_await ItemService::requireSameCurrencyLinks(transaction, receiptId);
+    }
 
     auto updated = co_await transaction->execSqlCoro(receiptSelect() + " WHERE id = $1", receiptId);
     auto summary = rowToSummary(updated[0]);

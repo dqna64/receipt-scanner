@@ -23,6 +23,7 @@
 #include <nlohmann/json.hpp>
 #include <trantor/net/EventLoopThread.h>
 
+#include <algorithm>
 #include <map>
 #include <regex>
 #include <set>
@@ -683,6 +684,19 @@ TEST_CASE("items: attribution targets and their rules", "[ledger]") {
     co_await testDb()->execSqlCoro("UPDATE receipts SET reviewed_at = now() WHERE id = $1", unreviewed);
     auto linked = co_await items.update(userId, receiptId, tip.id, targeting(unreviewedItem));
     CHECK(linked.targetItemIds == std::vector<int64_t>{unreviewedItem});
+    // A target is described by its own receipt, so the client can name it.
+    co_await testDb()->execSqlCoro(
+        "UPDATE receipts SET store_name_raw = 'PHO 75 PTY LTD', purchase_date = '2026-10-01' WHERE id = $1", unreviewed);
+    auto described = co_await items.list(userId, receiptId);
+    const auto tipRow = std::find_if(described.begin(), described.end(), [&](const auto &i) { return i.id == tip.id; });
+    REQUIRE(tipRow != described.end());
+    REQUIRE(tipRow->targets.size() == 1);
+    CHECK(tipRow->targets[0].id == unreviewedItem);
+    CHECK(tipRow->targets[0].receiptId == unreviewed);
+    CHECK(tipRow->targets[0].amountCents == 900);
+    CHECK(tipRow->targets[0].merchant == "PHO 75 PTY LTD"); // no merchant set: the raw store name
+    CHECK(tipRow->targets[0].purchaseDate == "2026-10-01");
+    CHECK(tipRow->targets[0].currency == "AUD");
 
     // Deleting a target drops just that link; an empty list clears the rest.
     co_await items.remove(userId, receiptId, rolls);
@@ -703,6 +717,78 @@ TEST_CASE("items: attribution targets and their rules", "[ledger]") {
         "INSERT INTO items (receipt_id, user_id, amount_cents) VALUES ($1, $2, $3)", receiptId, otherUser, 100);
     CHECK(crossUserLink);
     CHECK(mismatchedItem);
+  }());
+}
+
+TEST_CASE("items: attribution links stay within one currency", "[ledger]") {
+  auto service = receiptService();
+  ItemService items(testDb());
+  drogon::sync_wait([&]() -> drogon::Task<> {
+    co_await wipe();
+    auto userId = co_await registerUser("currency@example.com");
+    auto usd = co_await service.createManual(userId, body(R"({"total_cents": 2000, "currency": "USD"})"));
+    auto aud = co_await service.createManual(userId, body(R"({"total_cents": 1900})"));
+    auto usdItem = (co_await items.list(userId, usd))[0].id;
+    auto audItem = (co_await items.list(userId, aud))[0].id;
+
+    auto repayment = body(R"({"kind": "reimbursement", "total_cents": 1900, "items": [{"amount_cents": 1900}]})");
+    repayment["items"][0]["target_item_ids"] = nlohmann::json::array({audItem, usdItem});
+    auto mixedCreate = co_await throws<ValidationError>(service.createManual(userId, repayment));
+    CHECK(mixedCreate);
+
+    repayment["items"][0]["target_item_ids"] = nlohmann::json::array({audItem});
+    auto repaid = co_await service.createManual(userId, repayment);
+    auto repaidItem = (co_await items.list(userId, repaid))[0].id;
+    auto toUsd = nlohmann::json::object();
+    toUsd["target_item_ids"] = nlohmann::json::array({usdItem});
+    auto mixedPatch = co_await throws<ValidationError>(items.update(userId, repaid, repaidItem, toUsd));
+    CHECK(mixedPatch);
+    auto kept = co_await items.list(userId, repaid);
+    CHECK(kept[0].targetItemIds == std::vector<int64_t>{audItem});
+
+    // Neither end can change currency while the link exists; other edits still work.
+    const auto usdPatch = body(R"({"currency": "USD"})");
+    auto linkedChanges = co_await throws<ValidationError>(service.updateReceipt(userId, repaid, usdPatch));
+    auto targetChanges = co_await throws<ValidationError>(service.updateReceipt(userId, aud, usdPatch));
+    CHECK(linkedChanges);
+    CHECK(targetChanges);
+    auto renamed = co_await service.updateReceipt(userId, aud, body(R"({"merchant": "Pho 75", "currency": "AUD"})"));
+    CHECK(renamed.merchant == "Pho 75");
+
+    // Links within a receipt don't block it, and once the cross-receipt link is gone it can change.
+    auto fee = body(R"({"name": "fee", "amount_cents": 100})");
+    fee["target_item_ids"] = nlohmann::json::array({audItem});
+    co_await items.create(userId, aud, fee);
+    co_await items.update(userId, repaid, repaidItem, body(R"({"target_item_ids": []})"));
+    auto changed = co_await service.updateReceipt(userId, aud, usdPatch);
+    CHECK(changed.currency == "USD");
+  }());
+}
+
+TEST_CASE("stats views: being paid back more than an item cost makes spend negative, not income", "[ledger]") {
+  auto service = receiptService();
+  ItemService items(testDb());
+  drogon::sync_wait([&]() -> drogon::Task<> {
+    co_await wipe();
+    auto userId = co_await registerUser("overpaid@example.com");
+    auto dining = co_await idOf("categories", userId, "dining/takeaway");
+    auto dish = body(R"({"total_cents": 1900})");
+    dish["category_id"] = dining;
+    auto purchase = co_await service.createManual(userId, dish);
+    auto dishItem = (co_await items.list(userId, purchase))[0].id;
+
+    auto repayment = body(R"({"kind": "reimbursement", "total_cents": 5000, "items": [{"amount_cents": 5000}]})");
+    repayment["items"][0]["category_id"] = dining;
+    repayment["items"][0]["target_item_ids"] = nlohmann::json::array({dishItem});
+    co_await service.createManual(userId, repayment);
+
+    auto spend = co_await scalar("SELECT SUM(signed_spend_cents)::bigint FROM v_countable_spend WHERE user_id = $1", userId);
+    auto diningSpend = co_await scalar(
+        "SELECT SUM(signed_amount_cents)::bigint FROM v_countable_spend_items WHERE category_id = $1", dining);
+    auto incomeRows = co_await scalar("SELECT count(*) FROM v_income WHERE user_id = $1", userId);
+    CHECK(spend == -3100);
+    CHECK(diningSpend == -3100);
+    CHECK(incomeRows == 0);
   }());
 }
 

@@ -83,6 +83,12 @@ button.big { flex: 1; padding: 1.25rem 1rem; font-size: 1.05rem; }
 .dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text);
           max-width: min(28rem, calc(100vw - 2rem)); }
 .dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+.dialog h3 { margin: 0; font-size: 0.95rem; }
+.dialog summary { cursor: pointer; padding: 0.3rem 0; }
+.picked { list-style: none; margin: 0; padding: 0; }
+.pick-list { max-height: 40vh; overflow-y: auto; }
+.pick-list details { border-bottom: 1px solid var(--line); }
+.pick-list details > .stack { gap: 0; padding: 0 0 0.5rem 0.75rem; }
 .dup-image { max-width: 100%; max-height: 50vh; display: block; margin: 0 auto; border-radius: 8px; }
 .actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.75rem; }
 

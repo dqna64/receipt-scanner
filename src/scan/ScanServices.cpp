@@ -45,10 +45,14 @@ ScanProvider &scanProvider() {
   throw std::runtime_error("unknown SCAN_PROVIDER: " + name);
 }
 
-ScanWorker &scanWorker() {
+MerchantMatcher &merchantMatcher() {
   static PgTrgmMerchantMatcher matcher(drogon::app().getDbClient());
+  return matcher;
+}
+
+ScanWorker &scanWorker() {
   static notify::NoopNotifier notifier;
-  static ScanWorker worker(drogon::app().getDbClient(), receipts::imageStore(), scanProvider(), matcher, notifier,
+  static ScanWorker worker(drogon::app().getDbClient(), receipts::imageStore(), scanProvider(), merchantMatcher(), notifier,
                            ScanWorkerConfig::fromEnv());
   return worker;
 }

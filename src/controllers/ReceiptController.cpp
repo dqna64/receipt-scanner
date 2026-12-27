@@ -2,7 +2,10 @@
 
 #include "controllers/Responses.h"
 #include "receipts/AppServices.h"
+#include "receipts/JsonInput.h"
+#include "receipts/MatchService.h"
 #include "receipts/ReceiptService.h"
+#include "scan/ScanServices.h"
 #include "storage/ImageNormalizer.h"
 
 #include <drogon/MultiPart.h>
@@ -64,6 +67,22 @@ nlohmann::json toJson(const ReceiptSummary &r) {
       {"updated_at", r.updatedAt},
   };
   return j;
+}
+
+receipts::MatchService matchService() {
+  return receipts::MatchService(drogon::app().getDbClient(), scan::merchantMatcher(), receipts::MatchConfig::fromEnv());
+}
+
+// The merge request's source_id. Throws ValidationError.
+int64_t parseSourceId(const nlohmann::json &body) {
+  namespace in = receipts::json_input;
+  in::requireObject(body);
+  in::rejectUnknownKeys(body, {"source_id"});
+  const auto id = body.contains("source_id") ? in::nullableId(body["source_id"], "source_id") : std::nullopt;
+  if (!id) {
+    throw receipts::ValidationError("source_id is required");
+  }
+  return *id;
 }
 
 // Returns nullopt (and has already written an error response via callback) if any file is
@@ -269,6 +288,41 @@ drogon::Task<> ReceiptController::retryScan(drogon::HttpRequestPtr req,
   try {
     auto receipt = co_await service.retryScan(currentUserId(req), id);
     callback(jsonResponse(drogon::k200OK, toJson(receipt)));
+  } catch (...) {
+    callback(http::errorResponseFor(std::current_exception()));
+  }
+}
+
+drogon::Task<> ReceiptController::matches(drogon::HttpRequestPtr req,
+                                           std::function<void(const drogon::HttpResponsePtr &)> callback, int64_t id) {
+  auto service = matchService();
+  try {
+    const auto suggest = req->getOptionalParameter<int64_t>("suggest");
+    auto found = co_await service.matches(currentUserId(req), id, suggest);
+    nlohmann::json arr = nlohmann::json::array();
+    for (const auto &match : found) {
+      nlohmann::json entry;
+      entry["receipt"] = toJson(match.receipt);
+      entry["image_ids"] = match.imageIds;
+      entry["shared_identifier"] = nullable(match.sharedIdentifier);
+      entry["similar_total"] = match.similarTotal;
+      entry["suggested"] = match.suggested;
+      arr.push_back(std::move(entry));
+    }
+    callback(jsonResponse(drogon::k200OK, arr));
+  } catch (...) {
+    callback(http::errorResponseFor(std::current_exception()));
+  }
+}
+
+drogon::Task<> ReceiptController::mergeFrom(drogon::HttpRequestPtr req,
+                                             std::function<void(const drogon::HttpResponsePtr &)> callback,
+                                             int64_t id) {
+  auto service = matchService();
+  try {
+    const auto sourceId = parseSourceId(http::parseBody(req));
+    auto merged = co_await service.mergeFrom(currentUserId(req), id, sourceId);
+    callback(jsonResponse(drogon::k200OK, toJson(merged)));
   } catch (...) {
     callback(http::errorResponseFor(std::current_exception()));
   }

@@ -112,6 +112,10 @@ input.currency { text-transform: uppercase; }
 .card > .stack, .card.stack { gap: 0.6rem; }
 .warn { color: var(--todo); }
 .warn-card { border-color: var(--bad); }
+.match { border-color: var(--todo); }
+.match .actions { flex-wrap: wrap; align-items: center; margin-top: 0; }
+.match-photos { display: flex; gap: 0.5rem; overflow-x: auto; }
+.match-photos img { display: block; height: 14rem; border-radius: 8px; border: 1px solid var(--line); }
 button.danger { color: var(--bad); }
 
 /* Review: photos beside the form on wide screens; stacked, photos first, on a phone. */

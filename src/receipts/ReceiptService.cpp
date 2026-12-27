@@ -55,7 +55,7 @@ const std::string &receiptSelect() {
       "kind, scan_state, tax_deductible, note, source, payment_method_id, "
       "fx_rate_to_aud::float8 AS fx_rate_to_aud, aud_equivalent_cents, " +
       isoUtc("proposed_at") + ", " + isoUtc("reviewed_at") + ", needs_review, is_confirmed, "
-      "CASE WHEN needs_review AND reviewed_at IS NOT NULL THEN raw_ocr_json->'scan_diff' END::text AS scan_diff, "
+      "CASE WHEN needs_review THEN raw_ocr_json->'scan_diff' END::text AS scan_diff, "
       "(SELECT COALESCE(json_agg(json_build_object('label', i.label, 'value', i.value) ORDER BY i.label, i.value), '[]') "
       "FROM receipt_identifiers i WHERE i.receipt_id = v_receipt_state.id)::text AS identifiers, " +
       isoUtc("created_at") +
@@ -404,7 +404,13 @@ drogon::Task<ReceiptSummary> ReceiptService::retryScan(int64_t userId, int64_t r
 }
 
 drogon::Task<std::optional<ReceiptSummary>> ReceiptService::getReceipt(int64_t userId, int64_t receiptId) {
-  auto result = co_await db_->execSqlCoro(receiptSelect() + " WHERE id = $1 AND user_id = $2", receiptId, userId);
+  auto receipt = co_await findReceipt(db_, userId, receiptId);
+  co_return receipt;
+}
+
+drogon::Task<std::optional<ReceiptSummary>> ReceiptService::findReceipt(drogon::orm::DbClientPtr db, int64_t userId,
+                                                                        int64_t receiptId) {
+  auto result = co_await db->execSqlCoro(receiptSelect() + " WHERE id = $1 AND user_id = $2", receiptId, userId);
   if (result.empty()) {
     co_return std::nullopt;
   }

@@ -29,6 +29,10 @@ public:
                 "receipt_scanner::filters::SessionAuthFilter");
   ADD_METHOD_TO(ReceiptController::retryScan, "/api/v1/receipts/{1}/retry-scan", drogon::Post,
                 "receipt_scanner::filters::SessionAuthFilter");
+  ADD_METHOD_TO(ReceiptController::matches, "/api/v1/receipts/{1}/matches", drogon::Get,
+                "receipt_scanner::filters::SessionAuthFilter");
+  ADD_METHOD_TO(ReceiptController::mergeFrom, "/api/v1/receipts/{1}/merge-from", drogon::Post,
+                "receipt_scanner::filters::SessionAuthFilter");
   METHOD_LIST_END
 
   drogon::Task<> upload(drogon::HttpRequestPtr req, std::function<void(const drogon::HttpResponsePtr &)> callback);
@@ -48,6 +52,12 @@ public:
   drogon::Task<> update(drogon::HttpRequestPtr req, std::function<void(const drogon::HttpResponsePtr &)> callback,
                          int64_t id);
   drogon::Task<> retryScan(drogon::HttpRequestPtr req,
+                            std::function<void(const drogon::HttpResponsePtr &)> callback, int64_t id);
+  // ?suggest=<receipt id> lists that receipt first even if no match rule finds it.
+  drogon::Task<> matches(drogon::HttpRequestPtr req, std::function<void(const drogon::HttpResponsePtr &)> callback,
+                          int64_t id);
+  // Body: {"source_id": <receipt id>}. Returns the merged receipt.
+  drogon::Task<> mergeFrom(drogon::HttpRequestPtr req,
                             std::function<void(const drogon::HttpResponsePtr &)> callback, int64_t id);
 };
 

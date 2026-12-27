@@ -1,18 +1,20 @@
 import { api } from '../api';
 import { formatMoney, h, messageOf } from '../dom';
 import { isBusy, statusOf, TRACE } from '../status';
-import type { Receipt } from '../types';
+import type { Receipt, ReceiptMatch } from '../types';
 import { uploadAsOne } from '../upload-flow';
 
 const PAGE = 50;
 const POLL_MS = 2500;
 
 // All transactions, newest first, with the live status trace. Polls while any shown receipt is
-// still uploaded/scanning. `highlight` holds ids just uploaded. Returns a cleanup function that
+// still uploaded/scanning, and once a scan lands says whether it may be a duplicate. `highlight`
+// holds ids just uploaded. Returns a cleanup function that
 // stops polling when the view is left.
 export function historyView(container: HTMLElement, { highlight = [] }: { highlight?: number[] } = {}): () => void {
   let receipts: Receipt[] = [];
   let exhausted = false;
+  const matched = new Set<number>(); // receipts whose scan landed here and that match another one
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   const list = h('ul', { class: 'receipts' });
@@ -40,6 +42,15 @@ export function historyView(container: HTMLElement, { highlight = [] }: { highli
     receipts = receipts.map((r) => byId.get(r.id) ?? r);
     render();
     schedule();
+    await Promise.all(fresh.filter((r) => !isBusy(r) && r.needs_review).map(checkMatches));
+  }
+
+  // A failed check shows nothing here: the review screen checks again and reports the error.
+  async function checkMatches(receipt: Receipt): Promise<void> {
+    const matches = await api<ReceiptMatch[]>(`/receipts/${receipt.id}/matches`).catch(() => []);
+    if (!matches.length || stopped) return;
+    matched.add(receipt.id);
+    render();
   }
 
   function schedule(): void {
@@ -89,6 +100,8 @@ export function historyView(container: HTMLElement, { highlight = [] }: { highli
         h('span', { class: `badge ${status.tone}` }, status.label)),
       status.step >= 0 && h('ol', { class: 'trace' },
         TRACE.map((label, i) => h('li', { class: i < status.step ? 'done' : i === status.step ? 'now' : '' }, label))),
+      matched.has(receipt.id) && receipt.needs_review &&
+        h('a', { class: 'warn small', href: `#/receipts/${receipt.id}` }, '⚠ Possible match found'),
       h('div', { class: 'line' },
         note,
         h('span', {},

@@ -36,8 +36,17 @@ export interface Identifier {
   value: string;
 }
 
-// Why a reviewed receipt is back in review: the scan's value for each field that a newly added
-// photo contradicts. total_cents and currency come together; absent fields match.
+// GET /receipts/:id/matches: another receipt that may be the same transaction, the likeliest first.
+export interface ReceiptMatch {
+  receipt: Receipt;
+  image_ids: number[]; // empty: a recorded transaction with no document yet
+  shared_identifier: string | null; // the document number both have
+  similar_total: boolean;
+  suggested: boolean; // listed because ?suggest= named it
+}
+
+// What a newly added photo, or a receipt merged into this one, contradicts: its value for each such
+// field. total_cents and currency come together; absent fields match.
 export interface ScanDiff {
   total_cents?: number;
   currency?: string;

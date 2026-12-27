@@ -27,6 +27,11 @@ Daily record of work done. Newest day first. Companion to `.agent_dqna64/spec.md
 
 A context-compaction continuation gets a NEW session id — the 2026-07-11 row continues the 2026-07-09 session. To resume the latest state, use the newest row.
 
+## 2026-12-28
+
+- Step 14, the duplicate check, is built and reviewed (user, 69b, 71a). Matches are computed on read by the three rules in spec Dedupe. Verify scans and merges share one field comparison (FieldComparison), so a merge that contradicts a reviewed receipt shows the same diff as a verify scan. "Keep both" is not stored.
+- Lesson: a lazy-loaded image whose width is still zero is never fetched, so the match card's photos load eagerly.
+
 ## 2026-12-27
 
 - Verify-scan compares dates exactly (user, 56a). The 3-day tolerance kept a wrong recorded date silently. MATCH_DATE_DAYS is removed.

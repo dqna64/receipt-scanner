@@ -49,7 +49,7 @@ struct ReceiptSummary {
   std::optional<std::string> reviewedAt;
   bool needsReview;
   bool isConfirmed;
-  // Why a reviewed receipt is back in review: the scanned value of each field that a verify scan
+  // What a verify scan or a merge found to be different: the found value of each field that it
   // contradicts (total_cents with currency, purchase_date, merchant). Empty otherwise.
   std::optional<nlohmann::json> scanDiff;
   nlohmann::json identifiers; // [{"label", "value"}], see replaceIdentifiers
@@ -121,6 +121,9 @@ public:
 
   // nullopt if missing or not userId's.
   drogon::Task<std::optional<ReceiptSummary>> getReceipt(int64_t userId, int64_t receiptId);
+  // The same, on the given client or transaction. Also used by MatchService.
+  static drogon::Task<std::optional<ReceiptSummary>> findReceipt(drogon::orm::DbClientPtr db, int64_t userId,
+                                                                 int64_t receiptId);
   // Which receipts listReceipts returns: all of them newest first; the review queue
   // (in_review_queue: needs_review or an unreviewed failed scan) oldest first, so the queue is
   // worked from the oldest capture; or the

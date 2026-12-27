@@ -4,6 +4,7 @@ import { loadRefData, type RefData } from '../refdata';
 import { isBusy, statusOf } from '../status';
 import type { Identifier, ImageRef, Item, ItemTarget, Kind, KindRules, Receipt } from '../types';
 import { uploadAsOne } from '../upload-flow';
+import { matchPanel } from './match-panel';
 import { describeTarget, otherReceiptsPicker } from './target-picker';
 
 const POLL_MS = 2500;
@@ -41,14 +42,23 @@ interface ReceiptDraft {
 // item categories, tags and attribution targets, a warning when the items don't add up to the
 // total, and save / mark reviewed / delete. While the receipt is being scanned it shows the photos
 // and polls. onReviewed runs after "mark reviewed"; onDeleted after a delete. Returns a cleanup
-// function that stops polling.
+// function that stops polling. It lists receipts that may be the same transaction until this one is
+// reviewed; `suggest` lists that receipt too, whatever the state. onMerged gets the id of the receipt
+// that is left when that isn't this one.
 export function reviewView(
   container: HTMLElement,
-  { id, onReviewed, onDeleted }: { id: number; onReviewed: () => void; onDeleted: () => void },
+  { id, suggest, onReviewed, onDeleted, onMerged }: {
+    id: number;
+    suggest?: number;
+    onReviewed: () => void;
+    onDeleted: () => void;
+    onMerged: (id: number) => void;
+  },
 ): () => void {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let ref: RefData | null = null;
+  const keptApart = new Set<number>(); // matches the user chose "Keep both" for, until they leave
   const error = h('p', { class: 'error', role: 'alert' });
   const body = h('div', {}, h('p', { class: 'muted' }, 'Loading…'));
   container.replaceChildren(
@@ -490,8 +500,9 @@ export function reviewView(
     // categories fit), then deletions, new rows, field edits, and last the targets, which may
     // name rows that only now have ids. Rows whose targets are cleared go before rows that gain
     // them, so an item can stop having targets before it becomes one. A currency change is the
-    // exception: the links it would make invalid have to go before the receipt is saved.
-    async function save(markReviewed: boolean): Promise<void> {
+    // exception: the links it would make invalid have to go before the receipt is saved. `then` runs
+    // once everything is saved; if it throws, the form stays as it is and shows the message.
+    async function save(then: () => Promise<void>): Promise<void> {
       requireSameCurrencyTargets();
       const receiptBody = receiptChanges();
       const itemBodies = new Map(live().map((row) => [row, itemChanges(row)]));
@@ -529,18 +540,24 @@ export function reviewView(
           row.saved = await api<Item>(`/receipts/${id}/items/${savedOf(row).id}`,
             { method: 'PATCH', json: { target_item_ids: wanted(row) } });
         }
-        if (markReviewed) {
-          await api(`/receipts/${id}`, { method: 'PATCH', json: { reviewed: true } });
-          onReviewed();
-          return;
-        }
-        await load();
+        await then();
       } catch (e) {
         // Whatever was saved before the failure stays saved; reloading would lose the rest of the
         // user's edits, so keep the form as it is.
         setBusy(false, '');
         error.textContent = messageOf(e);
       }
+    }
+
+    async function markReviewed(): Promise<void> {
+      await api(`/receipts/${id}`, { method: 'PATCH', json: { reviewed: true } });
+      onReviewed();
+    }
+
+    async function merge(targetId: number, sourceId: number): Promise<void> {
+      await api(`/receipts/${targetId}/merge-from`, { method: 'POST', json: { source_id: sourceId } });
+      if (targetId === id) await load();
+      else onMerged(targetId);
     }
 
     async function remove(): Promise<void> {
@@ -567,10 +584,10 @@ export function reviewView(
     const confirmed = receipt.is_confirmed && !receipt.needs_review;
     const buttons = [
       h('button', { type: 'button', class: 'link danger', onclick: remove }, 'Delete'),
-      h('button', { type: 'button', onclick: () => save(false).catch((e) => (error.textContent = messageOf(e))) },
+      h('button', { type: 'button', onclick: () => save(load).catch((e) => (error.textContent = messageOf(e))) },
         'Save'),
       !confirmed && h('button', { type: 'button', class: 'primary',
-                                  onclick: () => save(true).catch((e) => (error.textContent = messageOf(e))) },
+                                  onclick: () => save(markReviewed).catch((e) => (error.textContent = messageOf(e))) },
         'Save and mark reviewed'),
     ].filter((b): b is HTMLButtonElement => b !== false);
 
@@ -580,10 +597,20 @@ export function reviewView(
       for (const button of buttons) button.disabled = busy;
       fields.inert = busy;
       scanDiff.inert = busy;
+      if (matches) matches.inert = busy;
       itemsCard.inert = busy;
       status.textContent = text;
     }
 
+    const showsMatches = receipt.needs_review || suggest !== undefined;
+    const matches = showsMatches && matchPanel(receipt, {
+      suggest,
+      keptApart,
+      merge: (targetId, sourceId) => {
+        save(() => merge(targetId, sourceId)).catch((e) => (error.textContent = messageOf(e)));
+      },
+      discard: remove,
+    });
     fields.addEventListener('input', renderScanDiff);
     renderFields();
     renderItems();
@@ -602,6 +629,7 @@ export function reviewView(
         receipt.scan_state === 'scan_failed' && h('div', { class: 'card warn-card' },
           h('p', {}, 'The scan failed. Enter the details from the photo yourself, or try the scan again.'),
           h('button', { type: 'button', onclick: retry }, 'Retry scan')),
+        matches,
         scanDiff,
         h('div', { class: 'card' }, fields),
         itemsCard,

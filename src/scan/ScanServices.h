@@ -1,5 +1,6 @@
 #pragma once
 
+#include "scan/MerchantMatcher.h"
 #include "scan/ScanProvider.h"
 #include "scan/ScanWorker.h"
 
@@ -10,6 +11,8 @@ namespace receipt_scanner::scan {
 // SCAN_PROVIDER selects the adapter: "fake" (default, no network) or "anthropic".
 // Throws std::runtime_error for an unknown name, so a typo fails at startup, not mid-scan.
 ScanProvider &scanProvider();
+
+MerchantMatcher &merchantMatcher();
 
 ScanWorker &scanWorker();
 

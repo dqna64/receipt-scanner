@@ -168,10 +168,7 @@ CREATE TABLE receipts (
   CONSTRAINT uq_receipts_id_user UNIQUE (id, user_id)
 );
 CREATE INDEX idx_receipts_user_id ON receipts(user_id);
--- Serves both the exact-total dup probe and the imageless tolerance-band range scan (spec
--- Dedupe): currency leads (total_cents is currency-relative, must not false-match across
--- currencies), then total_cents supports the bounded range scan, then purchase_date narrows
--- the +/- day window.
+-- Serves duplicate matching (spec Dedupe), which compares receipts within one currency.
 CREATE INDEX idx_receipts_match ON receipts(user_id, currency, total_cents, purchase_date);
 CREATE INDEX idx_receipts_scan_state ON receipts(scan_state) WHERE scan_state IN ('uploaded', 'scanning');
 CREATE INDEX idx_receipts_merchant_trgm ON receipts USING gin (merchant gin_trgm_ops);

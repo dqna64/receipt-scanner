@@ -8,6 +8,7 @@
 #include "receipts/ReceiptService.h"
 #include "receipts/ReceiptStates.h"
 #include "receipts/RowValues.h"
+#include "scan/FieldComparison.h"
 
 #include <drogon/drogon.h>
 
@@ -407,33 +408,13 @@ drogon::Task<> ScanWorker::applyResult(const Claim &claim, const ScanResult &res
       co_return;
     }
 
-    // The scanned value of each recorded field that the scan contradicts, keyed like the receipt.
     auto scanDiff = nlohmann::json::object();
     if (before->reviewed) {
-      // Total and date are exact, the total only within the same currency; date and merchant are
-      // compared only when the row has one (an empty field is filled, not compared).
-      if (result.totalCents != before->totalCents || result.currency != before->currency) {
-        scanDiff["total_cents"] = result.totalCents;
-        scanDiff["currency"] = result.currency;
-      }
-      if (before->purchaseDate && result.purchaseDate && *result.purchaseDate != *before->purchaseDate) {
-        scanDiff["purchase_date"] = *result.purchaseDate;
-      }
-      if (before->merchant && (result.merchant || result.storeNameRaw)) {
-        // The better of the scanned merchant and the raw store name: either can be the one
-        // closer to what the user typed (a long store string dilutes trigram similarity).
-        double similarity = 0;
-        if (result.merchant) {
-          similarity = co_await merchantMatcher_.similarity(*before->merchant, *result.merchant);
-        }
-        if (result.storeNameRaw && similarity < config_.merchantMatchThreshold) {
-          auto storeSimilarity = co_await merchantMatcher_.similarity(*before->merchant, *result.storeNameRaw);
-          similarity = std::max(similarity, storeSimilarity);
-        }
-        if (similarity < config_.merchantMatchThreshold) {
-          scanDiff["merchant"] = result.merchant ? *result.merchant : *result.storeNameRaw;
-        }
-      }
+      ReceiptFacts recorded{before->totalCents, before->currency, before->merchant, std::nullopt, before->purchaseDate};
+      ReceiptFacts scanned{result.totalCents, result.currency, result.merchant, result.storeNameRaw,
+                           result.purchaseDate};
+      scanDiff = co_await contradictedFields(merchantMatcher_, config_.merchantMatchThreshold, std::move(recorded),
+                                             std::move(scanned));
     }
 
     bool written = false;

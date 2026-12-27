@@ -5,7 +5,8 @@ import type { Receipt } from './types';
 
 // Prepares `files` and uploads them as ONE receipt (or adds them to `receiptId`). On an
 // exact-duplicate 409 it shows the existing receipt and re-sends with force=true only if the
-// user confirms. Returns the new receipt id (or receiptId), or null if the user cancelled.
+// user confirms. When adding to `receiptId`, the user can instead go and merge the two receipts.
+// Returns the new receipt id (or receiptId), or null if nothing was uploaded.
 // Throws an Error with a user-facing message otherwise.
 export async function uploadAsOne(
   files: File[],
@@ -19,7 +20,9 @@ export async function uploadAsOne(
   } catch (error) {
     const duplicateOf = error instanceof ApiError ? error.body?.error?.duplicate_of : undefined;
     if (duplicateOf) {
-      if (!(await confirmDuplicate(duplicateOf))) return null;
+      const choice = await askAboutDuplicate(duplicateOf, receiptId);
+      if (choice === 'merge') location.hash = `/receipts/${duplicateOf.receipt_id}?suggest=${receiptId}`;
+      if (choice !== 'force') return null;
       onProgress('Uploading anyway…');
       return idOf(await uploadImages(blobs, { receiptId, force: true }), receiptId);
     }
@@ -48,8 +51,12 @@ function messageFor(error: unknown): string {
 }
 
 // The "are you sure? [shows existing]" dialog for an exact duplicate (spec Capture, 409).
-async function confirmDuplicate({ receipt_id: receiptId, image_id: imageId }: { receipt_id: number; image_id: number }):
-    Promise<boolean> {
+// Returns the button pressed: 'force', 'merge' (offered only when adding the photo to another
+// receipt, `addingTo`), or anything else for cancel.
+async function askAboutDuplicate(
+  { receipt_id: receiptId, image_id: imageId }: { receipt_id: number; image_id: number },
+  addingTo: number | undefined,
+): Promise<string> {
   let summary = `Receipt #${receiptId}`;
   try {
     const existing = await api<Receipt>(`/receipts/${receiptId}`);
@@ -66,11 +73,12 @@ async function confirmDuplicate({ receipt_id: receiptId, image_id: imageId }: { 
     h('p', { class: 'muted' }, summary),
     h('form', { method: 'dialog', class: 'actions' },
       h('button', { value: 'cancel' }, 'Cancel'),
+      addingTo !== undefined && addingTo !== receiptId && h('button', { value: 'merge' }, 'Merge the two receipts'),
       h('button', { value: 'force', class: 'primary' }, 'Upload anyway')));
   document.body.append(dialog);
   dialog.showModal();
   const choice = await new Promise<string>((resolve) =>
     dialog.addEventListener('close', () => resolve(dialog.returnValue)));
   dialog.remove();
-  return choice === 'force';
+  return choice;
 }

@@ -31,8 +31,8 @@ public:
     std::string rescanEffort = "medium";
 
     // ANTHROPIC_API_KEY (required: throws std::runtime_error if unset or empty), ANTHROPIC_MODEL,
-    // ANTHROPIC_BASE_URL, SCAN_TIMEOUT_SECONDS, ANTHROPIC_MAX_TOKENS, ANTHROPIC_EFFORT,
-    // ANTHROPIC_RESCAN_EFFORT.
+    // SCAN_TIMEOUT_SECONDS, ANTHROPIC_MAX_TOKENS, ANTHROPIC_EFFORT, ANTHROPIC_RESCAN_EFFORT.
+    // Not ANTHROPIC_BASE_URL: shells set that for Claude Code, and it would redirect the photos and key.
     static Config fromEnv();
   };
 

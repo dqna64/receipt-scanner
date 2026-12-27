@@ -335,7 +335,6 @@ AnthropicScanProvider::Config AnthropicScanProvider::Config::fromEnv() {
     throw std::runtime_error("SCAN_PROVIDER=anthropic needs ANTHROPIC_API_KEY");
   }
   config.model = config::envOr("ANTHROPIC_MODEL", config.model);
-  config.baseUrl = config::envOr("ANTHROPIC_BASE_URL", config.baseUrl);
   config.timeoutSeconds = std::stod(config::envOr("SCAN_TIMEOUT_SECONDS", std::to_string(config.timeoutSeconds)));
   config.maxTokens = std::stoi(config::envOr("ANTHROPIC_MAX_TOKENS", std::to_string(config.maxTokens)));
   config.effort = config::envOr("ANTHROPIC_EFFORT", config.effort);

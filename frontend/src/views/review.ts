@@ -2,7 +2,7 @@ import { api } from '../api';
 import { centsText, formatMoney, h, messageOf, parseCents } from '../dom';
 import { loadRefData, type RefData } from '../refdata';
 import { isBusy, statusOf } from '../status';
-import type { ImageRef, Item, ItemTarget, Kind, KindRules, Receipt } from '../types';
+import type { Identifier, ImageRef, Item, ItemTarget, Kind, KindRules, Receipt } from '../types';
 import { uploadAsOne } from '../upload-flow';
 import { describeTarget, otherReceiptsPicker } from './target-picker';
 
@@ -34,6 +34,7 @@ interface ReceiptDraft {
   paymentMethodId: number | null;
   taxDeductible: boolean;
   note: string;
+  identifiers: Identifier[];
 }
 
 // The review screen for one receipt (spec Review): its photos beside its fields and items, with
@@ -120,6 +121,7 @@ export function reviewView(
       paymentMethodId: receipt.payment_method_id,
       taxDeductible: receipt.tax_deductible,
       note: receipt.note ?? '',
+      identifiers: receipt.identifiers.map((identifier) => ({ ...identifier })),
     };
 
     let nextKey = 1;
@@ -214,8 +216,34 @@ export function reviewView(
         h('div', { class: 'row' },
           h('label', {}, 'Paid with', payment),
           rules.allows_tax_deductible && h('label', { class: 'check' }, tax, 'Tax deductible')),
-        h('label', {}, 'Note', note));
+        h('label', {}, 'Note', note),
+        identifierFields());
       renderScanDiff();
+    }
+
+    // The printed numbers that duplicate matching will compare. Optional: a blank one is dropped.
+    function identifierFields(): HTMLElement {
+      const list = h('div', { class: 'stack' });
+      const render = (): void => list.replaceChildren(...draft.identifiers.map((identifier) => {
+        const name = identifier.label ?? 'Document number';
+        return h('div', { class: 'identifier' },
+          h('label', {}, name,
+            input(identifier.value, (v) => (identifier.value = v), { autocomplete: 'off', maxlength: 100 })),
+          h('button', { type: 'button', class: 'link danger', 'aria-label': `Remove ${name}`, onclick: () => {
+            draft.identifiers = draft.identifiers.filter((other) => other !== identifier);
+            render();
+          } }, 'Remove'));
+      }));
+      render();
+      return h('div', { class: 'stack' },
+        h('div', { class: 'line' },
+          h('span', { class: 'muted small' }, 'Document numbers, used to spot duplicates'),
+          h('button', { type: 'button', class: 'link', onclick: () => {
+            draft.identifiers.push({ label: null, value: '' });
+            render();
+            list.querySelector<HTMLInputElement>('.identifier:last-child input')?.focus();
+          } }, 'Add number')),
+        list);
     }
 
     // Shows each field where the photo contradicts what was recorded, with a button that takes the
@@ -415,6 +443,9 @@ export function reviewView(
       set('payment_method_id', draft.paymentMethodId, receipt.payment_method_id);
       set('tax_deductible', rulesOf(draft.kind).allows_tax_deductible && draft.taxDeductible, receipt.tax_deductible);
       set('note', draft.note.trim() || null, receipt.note);
+      const identifiers = draft.identifiers.map(({ label, value }) => ({ label, value: value.trim() }))
+        .filter(({ value }) => value);
+      if (JSON.stringify(identifiers) !== JSON.stringify(receipt.identifiers)) changes.identifiers = identifiers;
       return changes;
     }
 

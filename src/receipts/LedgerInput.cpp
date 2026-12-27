@@ -3,6 +3,8 @@
 #include "receipts/Errors.h"
 #include "receipts/JsonInput.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 
 namespace receipt_scanner::receipts {
@@ -27,6 +29,29 @@ std::string parseDirection(const nlohmann::json &value) {
     throw ValidationError("direction must be inflow or outflow");
   }
   return direction;
+}
+
+// An "identifiers" array of {"value", "label" (optional)}.
+std::vector<Identifier> parseIdentifiers(const nlohmann::json &value) {
+  if (!value.is_array() || value.size() > 20) {
+    throw ValidationError("identifiers must be an array of at most 20 entries");
+  }
+  std::vector<Identifier> identifiers;
+  for (const auto &entry : value) {
+    in::requireObject(entry);
+    in::rejectUnknownKeys(entry, {"label", "value"});
+    if (!entry.contains("value")) {
+      throw ValidationError("each identifier needs a value");
+    }
+    Identifier identifier;
+    in::setIfPresent(entry, "label", identifier.label, in::nullableString);
+    identifier.value = in::requiredString(entry["value"], "identifier value");
+    if (!usableIdentifier(identifier.value)) {
+      throw ValidationError("a document number needs a letter or digit, and at most 100 characters");
+    }
+    identifiers.push_back(std::move(identifier));
+  }
+  return identifiers;
 }
 
 // Shared by manual entry and PATCH. Kind/direction are handled by the callers, which differ on
@@ -60,6 +85,11 @@ void rejectUnknownItemKeys(const nlohmann::json &body) {
 }
 
 } // namespace
+
+bool usableIdentifier(const std::string &value) {
+  return value.size() <= 100 &&
+         std::any_of(value.begin(), value.end(), [](unsigned char c) { return std::isalnum(c) != 0; });
+}
 
 ManualEntryInput parseManualEntry(const nlohmann::json &body) {
   in::requireObject(body);
@@ -103,7 +133,7 @@ void applyReceiptPatch(EditableReceipt &r, const nlohmann::json &body, bool &mar
   in::requireObject(body);
   in::rejectUnknownKeys(body, {"kind", "direction", "total_cents", "currency", "merchant", "store_name_raw",
                                "purchase_date", "payment_method_id", "tax_deductible", "note", "fx_rate_to_aud",
-                               "reviewed"});
+                               "reviewed", "identifiers"});
 
   if (body.contains("kind")) {
     r.kind = parseKind(body["kind"]);
@@ -116,6 +146,7 @@ void applyReceiptPatch(EditableReceipt &r, const nlohmann::json &body, bool &mar
   if (body.contains("direction")) r.direction = parseDirection(body["direction"]);
   in::setIfPresent(body, "store_name_raw", r.storeNameRaw, in::nullableString);
   applyCommonReceiptFields(r, body);
+  if (body.contains("identifiers")) r.identifiers = parseIdentifiers(body["identifiers"]);
 
   markReviewed = false;
   if (body.contains("reviewed")) {

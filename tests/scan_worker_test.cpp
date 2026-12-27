@@ -390,7 +390,7 @@ TEST_CASE("worker: scan_diff names only the fields that contradict the record; a
   }());
 }
 
-TEST_CASE("worker: identifiers are stored normalized, and each scan replaces them, reviewed or not", "[scan]") {
+TEST_CASE("worker: identifiers are stored normalized, and a scan replaces them only until the receipt is reviewed", "[scan]") {
   auto service = receiptService();
   int scans = 0;
   FakeScanProvider provider([&](const std::vector<std::string> &, const ScanContext &context) -> drogon::Task<ScanResult> {
@@ -423,14 +423,21 @@ TEST_CASE("worker: identifiers are stored normalized, and each scan replaces the
 
     co_await worker.tick();
     auto first = co_await text(stored, receiptId);
-    CHECK(first == "-=0043 7781 2290=004377812290; Tax Invoice No.=INV-20418=INV20418; Booking ref=QXKZTP=QXKZTP");
+    CHECK(first == "-=0043 7781 2290=004377812290; Tax Invoice No.=INV-20418=1NV20418; Booking ref=QXKZTP=QXKZTP");
 
-    auto review = body(R"({"reviewed": true})");
+    // The user's correction survives a later scan; once there are none, a scan fills them in.
+    auto review = body(R"({"reviewed": true, "identifiers": [{"label": "Ref", "value": "INV-20419"}]})");
     co_await service.updateReceipt(userId, receiptId, review);
     co_await service.addImages(userId, receiptId, oneImage(readFixture("small.webp")), false);
     co_await worker.tick();
     auto second = co_await text(stored, receiptId);
-    CHECK(second == "Receipt=#991-A=991A");
+    CHECK(second == "Ref=INV-20419=1NV20419");
+    auto clear = body(R"({"identifiers": []})");
+    co_await service.updateReceipt(userId, receiptId, clear);
+    co_await service.addImages(userId, receiptId, oneImage(readFixture("small.webp")), true);
+    co_await worker.tick();
+    auto third = co_await text(stored, receiptId);
+    CHECK(third == "Receipt=#991-A=991A");
     auto receipt = co_await service.getReceipt(userId, receiptId);
     CHECK(receipt->isConfirmed); // identifiers are never compared with the record
 

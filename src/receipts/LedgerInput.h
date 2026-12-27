@@ -14,6 +14,17 @@
 // All throw ValidationError. Plain functions, never coroutines (see JsonInput.h).
 namespace receipt_scanner::receipts {
 
+// A printed number that identifies the transaction, such as an invoice or receipt number.
+struct Identifier {
+  std::optional<std::string> label{};  // as printed beside it ("Tax Invoice No."), if anything is
+  std::string value{};                 // as printed
+};
+
+// Whether an identifier value can be stored: it needs a letter or digit, since values without one
+// all normalize to the same empty string, and at most 100 bytes, to stay well inside Postgres's
+// index entry size limit.
+bool usableIdentifier(const std::string &value);
+
 // The receipt fields a user can set via manual entry or PATCH.
 struct EditableReceipt {
   std::string kind{kDefaultKind};
@@ -27,6 +38,8 @@ struct EditableReceipt {
   bool taxDeductible = false;
   std::optional<std::string> note;
   std::optional<double> fxRateToAud;
+  // PATCH only: the whole new list, or nullopt to keep the stored one.
+  std::optional<std::vector<Identifier>> identifiers;
 };
 
 struct ItemInput {

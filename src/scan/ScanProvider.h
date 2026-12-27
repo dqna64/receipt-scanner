@@ -1,5 +1,7 @@
 #pragma once
 
+#include "receipts/LedgerInput.h"
+
 #include <drogon/utils/coroutine.h>
 #include <nlohmann/json.hpp>
 
@@ -39,11 +41,7 @@ struct ScannedItem {
   std::vector<int> appliesTo{};
 };
 
-// A printed number that identifies the transaction, such as an invoice or receipt number.
-struct ScannedIdentifier {
-  std::optional<std::string> label{}; // as printed beside it ("Tax Invoice No."), if anything is
-  std::string value{};                // as printed
-};
+using ScannedIdentifier = receipts::Identifier;
 
 // Amounts are *_cents in the spec's unit: 1/100 of the main unit for every currency.
 struct ScanResult {

@@ -59,6 +59,7 @@ nlohmann::json toJson(const ReceiptSummary &r) {
       {"needs_review", r.needsReview},
       {"is_confirmed", r.isConfirmed},
       {"scan_diff", nullable(r.scanDiff)},
+      {"identifiers", r.identifiers},
       {"created_at", r.createdAt},
       {"updated_at", r.updatedAt},
   };

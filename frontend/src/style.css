@@ -80,6 +80,8 @@ button.big { flex: 1; padding: 1.25rem 1rem; font-size: 1.05rem; }
 .trace li.done { border-color: var(--ok); }
 .trace li.now { border-color: var(--accent); color: var(--text); font-weight: 600; }
 
+.identifier { display: flex; align-items: flex-end; gap: 0.5rem; }
+.identifier label { flex: 1; min-width: 0; }
 .dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text);
           max-width: min(28rem, calc(100vw - 2rem)); }
 .dialog::backdrop { background: rgb(0 0 0 / 0.5); }

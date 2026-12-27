@@ -5,6 +5,7 @@
 #include "receipts/ItemService.h"
 #include "receipts/JsonInput.h"
 #include "receipts/Kinds.h"
+#include "receipts/ReceiptService.h"
 #include "receipts/ReceiptStates.h"
 #include "receipts/RowValues.h"
 
@@ -213,27 +214,6 @@ drogon::Task<> insertScannedItems(const std::shared_ptr<drogon::orm::Transaction
   }
 }
 
-// Replaces the receipt's identifiers with the latest scan's, in both modes: like raw_ocr_json they
-// are evidence read off the photos, not something the user enters. One printed twice is stored once.
-// Skipped: a value with no letter or digit, since all of those normalize to the same empty string,
-// and one long enough to risk Postgres's index entry size limit, which would fail the whole scan.
-drogon::Task<> replaceIdentifiers(const std::shared_ptr<drogon::orm::Transaction> &transaction,
-                                  const ScanWorker::Claim &claim, const std::vector<ScannedIdentifier> &identifiers) {
-  constexpr size_t kMaxLength = 100;
-  co_await transaction->execSqlCoro("DELETE FROM receipt_identifiers WHERE receipt_id = $1", claim.receiptId);
-  for (const auto &identifier : identifiers) {
-    const auto &value = identifier.value;
-    const bool comparable = std::any_of(value.begin(), value.end(), [](unsigned char c) { return std::isalnum(c); });
-    if (!comparable || value.size() > kMaxLength) {
-      continue;
-    }
-    co_await transaction->execSqlCoro(
-        "INSERT INTO receipt_identifiers (receipt_id, user_id, label, value) VALUES ($1, $2, $3, $4) "
-        "ON CONFLICT (receipt_id, value_normalized) DO NOTHING",
-        claim.receiptId, claim.userId, identifier.label, value);
-  }
-}
-
 // Extraction mode (row never reviewed, so nothing in it is trusted): the scan's fields and items
 // replace the row's. Fields the scan doesn't cover but that its kind constrains are reconciled
 // so the row stays valid: tax_deductible is cleared unless the scanned kind allows it (it's also
@@ -252,11 +232,11 @@ drogon::Task<> writeExtraction(const std::shared_ptr<drogon::orm::Transaction> &
       result.purchaseDate, taxDeductible, result.raw.dump(), std::string(scan_state::kIdle), claim.receiptId);
   co_await transaction->execSqlCoro("DELETE FROM items WHERE receipt_id = $1", claim.receiptId);
   co_await insertScannedItems(transaction, claim, result.kind, result.items, taxonomy);
-  co_await replaceIdentifiers(transaction, claim, result.identifiers);
+  co_await receipts::ReceiptService::replaceIdentifiers(transaction, claim.userId, claim.receiptId, result.identifiers);
 }
 
 // Verify mode (row reviewed, so its fields are the user's): never overwrite -- fill only what's
-// empty (merchant, store name, date, and items if there are none), keep the row's kind. An empty
+// empty (merchant, store name, date, and items or identifiers if there are none), keep the row's kind. An empty
 // scanDiff re-stamps reviewed_at alongside proposed_at so the row stays confirmed with no queue
 // trip; otherwise proposed_at now leads, the row derives as needs_review (spec Recurring,
 // verify-scan), and raw_ocr_json.scan_diff tells the review screen why.
@@ -278,7 +258,12 @@ drogon::Task<> writeVerify(const std::shared_ptr<drogon::orm::Transaction> &tran
   if (snapshot.itemCount == 0) {
     co_await insertScannedItems(transaction, claim, snapshot.kind, result.items, taxonomy);
   }
-  co_await replaceIdentifiers(transaction, claim, result.identifiers);
+  auto identifiers = co_await transaction->execSqlCoro(
+      "SELECT 1 FROM receipt_identifiers WHERE receipt_id = $1 LIMIT 1", claim.receiptId);
+  if (identifiers.empty()) {
+    co_await receipts::ReceiptService::replaceIdentifiers(transaction, claim.userId, claim.receiptId,
+                                                          result.identifiers);
+  }
 }
 
 } // namespace

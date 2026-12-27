@@ -551,6 +551,40 @@ TEST_CASE("patch: kind changes re-derive direction and enforce the kind rules", 
   }());
 }
 
+TEST_CASE("patch: identifiers are replaced as a list, and lookalike characters compare equal", "[ledger]") {
+  auto service = receiptService();
+  drogon::sync_wait([&]() -> drogon::Task<> {
+    co_await wipe();
+    auto userId = co_await registerUser("numbers@example.com");
+    auto id = co_await service.createManual(userId, body(R"({"total_cents": 2439})"));
+    auto created = co_await service.getReceipt(userId, id);
+    CHECK(created->identifiers.empty());
+
+    // The letter O and the digit 0 are one number, so the second entry is dropped.
+    auto patched = co_await service.updateReceipt(userId, id, body(R"({"identifiers": [
+        {"label": "Invoice Number", "value": " 8904010508584008O "}, {"value": "8904010508584008 0"},
+        {"label": null, "value": "TA-72"}]})"));
+    const auto expected = body(R"([{"label": "Invoice Number", "value": "8904010508584008O"},
+                                   {"label": null, "value": "TA-72"}])");
+    CHECK(patched.identifiers == expected);
+
+    auto renamed = co_await service.updateReceipt(userId, id, body(R"({"merchant": "Chemist Warehouse"})"));
+    CHECK(renamed.identifiers == expected); // not sent: kept
+
+    auto blank = co_await throws<ValidationError>(service.updateReceipt(userId, id, body(R"({"identifiers": [{"value": "--"}]})")));
+    auto missing = co_await throws<ValidationError>(service.updateReceipt(userId, id, body(R"({"identifiers": [{"label": "No."}]})")));
+    auto notList = co_await throws<ValidationError>(service.updateReceipt(userId, id, body(R"({"identifiers": "123"})")));
+    CHECK(blank);
+    CHECK(missing);
+    CHECK(notList);
+    auto kept = co_await service.getReceipt(userId, id);
+    CHECK(kept->identifiers == expected);
+
+    auto cleared = co_await service.updateReceipt(userId, id, body(R"({"identifiers": []})"));
+    CHECK(cleared.identifiers.empty());
+  }());
+}
+
 TEST_CASE("patch: another tenant's receipt is not found", "[ledger]") {
   auto service = receiptService();
   drogon::sync_wait([&]() -> drogon::Task<> {

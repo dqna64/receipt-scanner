@@ -52,6 +52,7 @@ struct ReceiptSummary {
   // Why a reviewed receipt is back in review: the scanned value of each field that a verify scan
   // contradicts (total_cents with currency, purchase_date, merchant). Empty otherwise.
   std::optional<nlohmann::json> scanDiff;
+  nlohmann::json identifiers; // [{"label", "value"}], see replaceIdentifiers
   std::string createdAt;
   std::string updatedAt;
 };
@@ -106,6 +107,12 @@ public:
   // A kind change that would leave a categorized item on the wrong expense/income side is
   // rejected. Throws ReceiptNotFoundError, ValidationError.
   drogon::Task<ReceiptSummary> updateReceipt(int64_t userId, int64_t receiptId, const nlohmann::json &body);
+
+  // Replaces the numbers printed on the receipt (spec Receipt identifiers), skipping any that
+  // usableIdentifier rejects. One that is listed twice is stored once. Also used by the scan worker.
+  static drogon::Task<> replaceIdentifiers(const std::shared_ptr<drogon::orm::Transaction> &transaction,
+                                           int64_t userId, int64_t receiptId,
+                                           const std::vector<Identifier> &identifiers);
 
   // POST /receipts/:id/retry-scan: re-queues a scan_failed receipt with fresh budgets (both
   // scan_attempts and reclaim_count reset -- the user is explicitly asking for another go).

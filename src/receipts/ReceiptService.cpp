@@ -55,7 +55,9 @@ const std::string &receiptSelect() {
       "kind, scan_state, tax_deductible, note, source, payment_method_id, "
       "fx_rate_to_aud::float8 AS fx_rate_to_aud, aud_equivalent_cents, " +
       isoUtc("proposed_at") + ", " + isoUtc("reviewed_at") + ", needs_review, is_confirmed, "
-      "CASE WHEN needs_review AND reviewed_at IS NOT NULL THEN raw_ocr_json->'scan_diff' END::text AS scan_diff, " +
+      "CASE WHEN needs_review AND reviewed_at IS NOT NULL THEN raw_ocr_json->'scan_diff' END::text AS scan_diff, "
+      "(SELECT COALESCE(json_agg(json_build_object('label', i.label, 'value', i.value) ORDER BY i.label, i.value), '[]') "
+      "FROM receipt_identifiers i WHERE i.receipt_id = v_receipt_state.id)::text AS identifiers, " +
       isoUtc("created_at") +
       ", " + isoUtc("updated_at") + " FROM v_receipt_state";
   return sql;
@@ -88,6 +90,7 @@ ReceiptSummary rowToSummary(const drogon::orm::Row &row) {
       row["needs_review"].as<bool>(),
       row["is_confirmed"].as<bool>(),
       std::move(scanDiff),
+      nlohmann::json::parse(row["identifiers"].as<std::string>()),
       row["created_at"].as<std::string>(),
       row["updated_at"].as<std::string>(),
   };
@@ -357,6 +360,9 @@ drogon::Task<ReceiptSummary> ReceiptService::updateReceipt(int64_t userId, int64
     if (currencyChanged) {
       co_await ItemService::requireSameCurrencyLinks(transaction, receiptId);
     }
+    if (r.identifiers) {
+      co_await replaceIdentifiers(transaction, userId, receiptId, *r.identifiers);
+    }
 
     auto updated = co_await transaction->execSqlCoro(receiptSelect() + " WHERE id = $1", receiptId);
     auto summary = rowToSummary(updated[0]);
@@ -364,6 +370,21 @@ drogon::Task<ReceiptSummary> ReceiptService::updateReceipt(int64_t userId, int64
   } catch (...) {
     transaction->rollback();
     throw;
+  }
+}
+
+drogon::Task<> ReceiptService::replaceIdentifiers(const std::shared_ptr<drogon::orm::Transaction> &transaction,
+                                                  int64_t userId, int64_t receiptId,
+                                                  const std::vector<Identifier> &identifiers) {
+  co_await transaction->execSqlCoro("DELETE FROM receipt_identifiers WHERE receipt_id = $1", receiptId);
+  for (const auto &identifier : identifiers) {
+    if (!usableIdentifier(identifier.value)) {
+      continue;
+    }
+    co_await transaction->execSqlCoro(
+        "INSERT INTO receipt_identifiers (receipt_id, user_id, label, value) VALUES ($1, $2, $3, $4) "
+        "ON CONFLICT (receipt_id, value_normalized) DO NOTHING",
+        receiptId, userId, identifier.label, identifier.value);
   }
 }
 

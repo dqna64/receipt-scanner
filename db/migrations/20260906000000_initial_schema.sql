@@ -197,14 +197,17 @@ CREATE INDEX idx_receipt_images_receipt_id ON receipt_images(receipt_id);
 CREATE INDEX idx_receipt_images_dup_check ON receipt_images(user_id, image_sha256);
 
 -- Numbers printed on a receipt that identify its one transaction (invoice, receipt, order no.),
--- from the latest scan. Two receipts from one merchant that share value_normalized are probably the
--- same transaction. label and value are as printed; there is no type, because no standard set exists.
+-- read by the scanner or corrected by the user. Two receipts from one merchant that share
+-- value_normalized are probably the same transaction. label and value are as printed; there is no
+-- type, because no standard set exists. value_normalized drops punctuation and maps the letters that
+-- scans confuse with digits (O, I, L) to those digits; it is for comparing, never for display.
 CREATE TABLE receipt_identifiers (
   receipt_id BIGINT NOT NULL,
   user_id BIGINT NOT NULL,
   label TEXT,
   value TEXT NOT NULL,
-  value_normalized TEXT NOT NULL GENERATED ALWAYS AS (upper(regexp_replace(value, '[^A-Za-z0-9]', '', 'g'))) STORED,
+  value_normalized TEXT NOT NULL GENERATED ALWAYS AS (
+    translate(upper(regexp_replace(value, '[^A-Za-z0-9]', '', 'g')), 'OIL', '011')) STORED,
   PRIMARY KEY (receipt_id, value_normalized),
   CONSTRAINT fk_receipt_identifiers_receipt
     FOREIGN KEY (receipt_id, user_id) REFERENCES receipts(id, user_id) ON DELETE CASCADE

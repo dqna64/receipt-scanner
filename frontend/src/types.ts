@@ -25,8 +25,15 @@ export interface Receipt {
   needs_review: boolean;
   is_confirmed: boolean;
   scan_diff: ScanDiff | null;
+  identifiers: Identifier[];
   created_at: string;
   updated_at: string;
+}
+
+// A printed number that identifies the transaction (invoice, receipt, order no.), and its label.
+export interface Identifier {
+  label: string | null;
+  value: string;
 }
 
 // Why a reviewed receipt is back in review: the scan's value for each field that a newly added

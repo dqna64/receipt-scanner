@@ -30,12 +30,13 @@ if ! ssh "${ssh_opts[@]}" "$host" "test -f '$dir/.env' && test -f '$dir/vcpkg.js
   exit 1
 fi
 
-# --delete never touches a path that is excluded here, so the VPS keeps its own .env, build/ and
-# node_modules/. No --times: a copied file must look newer than the VPS's last build, or ninja
-# could skip it; --checksum then decides what to copy.
+# --delete never touches a path that is excluded here, so the VPS keeps its own .env (and vim's
+# swap file while someone edits it), build/ and node_modules/. No --times: a copied file must look
+# newer than the VPS's last build, or ninja could skip it; --checksum then decides what to copy.
 rsync -rlz --executability --checksum --delete --itemize-changes -e "ssh ${ssh_opts[*]}" \
   --exclude=.git --exclude=/vcpkg --exclude=/.env --exclude=/sample-receipts --exclude=/build \
   --exclude=/.agent_dqna64 --exclude=/.cache --exclude=/.claude --exclude=/notes.md \
+  --exclude='.*.sw?' \
   --filter=':- .gitignore' \
   "$repo_root/" "$host:$dir/"
 

@@ -24,7 +24,9 @@ run_shard() {
   export DB_NAME="${name}_shard$1"
   DATABASE_URL="$url_start$DB_NAME$url_params" "$repo_root/scripts/prepare-test-db.sh" || return 1
   # The timeout turns a hung connection into a failure.
-  timeout 300 "$repo_root/build/tests/unit_tests" --shard-count "$shards" --shard-index "$1"
+  # The fixed order makes the shards add up to the whole suite: Catch2 shuffles by default, each
+  # shard differently, so tests would be repeated in some and missing from all.
+  timeout 300 "$repo_root/build/tests/unit_tests" --order lex --shard-count "$shards" --shard-index "$1"
 }
 
 pids=()

@@ -1,5 +1,6 @@
 #include "ReferenceDataService.h"
 
+#include "db/InTransaction.h"
 #include "receipts/JsonInput.h"
 #include "receipts/Kinds.h"
 
@@ -97,9 +98,7 @@ drogon::Task<Category> CategoryService::update(int64_t userId, int64_t id, const
   in::setIfPresent(body, "name", name, in::requiredString);
   in::setIfPresent(body, "is_income", isIncome, in::boolean);
 
-  std::optional<Category> updated;
-  auto transaction = co_await db_->newTransactionCoro();
-  try { // rollback on every non-success exit -- Drogon's Transaction commits in its destructor
+  const auto work = [&](const db::TransactionPtr &transaction) -> drogon::Task<Category> {
     auto current = co_await transaction->execSqlCoro(
         "SELECT id, name, is_income FROM categories WHERE id = $1 AND user_id = $2 FOR UPDATE", id, userId);
     if (current.empty()) {
@@ -129,9 +128,12 @@ drogon::Task<Category> CategoryService::update(int64_t userId, int64_t id, const
     if (isIncome) category.isIncome = *isIncome;
     co_await transaction->execSqlCoro("UPDATE categories SET name = $1, is_income = $2 WHERE id = $3", category.name,
                                       category.isIncome, id);
-    updated = category;
+    co_return category;
+  };
+  std::optional<Category> updated;
+  try {
+    updated = co_await db::inTransaction(db_, work);
   } catch (...) {
-    transaction->rollback();
     rethrowAsConflictIfDuplicate("category");
   }
   co_return *updated;

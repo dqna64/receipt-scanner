@@ -1,6 +1,7 @@
 #include "MatchService.h"
 
 #include "config/Env.h"
+#include "db/InTransaction.h"
 #include "receipts/Errors.h"
 #include "receipts/ReceiptStates.h"
 #include "receipts/RowValues.h"
@@ -287,8 +288,7 @@ drogon::Task<ReceiptSummary> MatchService::mergeFrom(int64_t userId, int64_t tar
   const auto fxRate = target.fxRateToAud ? target.fxRateToAud : source.fxRateToAud;
   const auto audEquivalent = audEquivalentCents(target.facts.totalCents, fxRate);
 
-  auto transaction = co_await db_->newTransactionCoro();
-  try { // rollback on every non-success exit -- Drogon's Transaction commits in its destructor
+  co_return co_await db::inTransaction(db_, [&](const db::TransactionPtr &transaction) -> drogon::Task<ReceiptSummary> {
     co_await transaction->execSqlCoro(
         "SELECT id FROM receipts WHERE id IN ($1, $2) AND user_id = $3 ORDER BY id FOR UPDATE", targetId, sourceId,
         userId);
@@ -330,10 +330,7 @@ drogon::Task<ReceiptSummary> MatchService::mergeFrom(int64_t userId, int64_t tar
     }
     auto merged = co_await ReceiptService::findReceipt(transaction, userId, targetId);
     co_return std::move(*merged);
-  } catch (...) {
-    transaction->rollback();
-    throw;
-  }
+  });
 }
 
 } // namespace receipt_scanner::receipts

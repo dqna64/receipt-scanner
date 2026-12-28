@@ -1,5 +1,6 @@
 #include "ItemService.h"
 
+#include "db/InTransaction.h"
 #include "receipts/RowValues.h"
 
 #include <algorithm>
@@ -257,21 +258,16 @@ drogon::Task<std::vector<Item>> ItemService::list(int64_t userId, int64_t receip
 drogon::Task<Item> ItemService::create(int64_t userId, int64_t receiptId, const nlohmann::json &body) {
   auto input = parseNewItem(body);
 
-  auto transaction = co_await db_->newTransactionCoro();
-  try { // rollback on every non-success exit -- Drogon's Transaction commits in its destructor
+  co_return co_await db::inTransaction(db_, [&](const db::TransactionPtr &transaction) -> drogon::Task<Item> {
     auto kind = co_await ownedReceiptKind(transaction, userId, receiptId);
     auto itemId = co_await insert(transaction, userId, receiptId, kind, input);
     auto item = co_await fetchItem(transaction, itemId);
     co_return item;
-  } catch (...) {
-    transaction->rollback();
-    throw;
-  }
+  });
 }
 
 drogon::Task<Item> ItemService::update(int64_t userId, int64_t receiptId, int64_t itemId, const nlohmann::json &body) {
-  auto transaction = co_await db_->newTransactionCoro();
-  try {
+  co_return co_await db::inTransaction(db_, [&](const db::TransactionPtr &transaction) -> drogon::Task<Item> {
     auto kind = co_await ownedReceiptKind(transaction, userId, receiptId);
     auto current = co_await transaction->execSqlCoro(
         std::string("SELECT ") + kItemColumns + " FROM items WHERE id = $1 AND receipt_id = $2 FOR UPDATE", itemId,
@@ -305,10 +301,7 @@ drogon::Task<Item> ItemService::update(int64_t userId, int64_t receiptId, int64_
     }
     auto updated = co_await fetchItem(transaction, itemId);
     co_return updated;
-  } catch (...) {
-    transaction->rollback();
-    throw;
-  }
+  });
 }
 
 drogon::Task<> ItemService::remove(int64_t userId, int64_t receiptId, int64_t itemId) {

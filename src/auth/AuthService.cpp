@@ -3,6 +3,7 @@
 #include "PasswordHasher.h"
 #include "TokenUtils.h"
 #include "config/Env.h"
+#include "db/InTransaction.h"
 #include "seeds/DefaultSeeds.h"
 
 #include <drogon/orm/Exception.h>
@@ -34,9 +35,7 @@ drogon::Task<RegisteredUser> AuthService::registerUser(std::string email, std::s
   // (that pattern arrives in Step 7 for genuinely heavy work like image normalization).
   auto passwordHash = PasswordHasher::hash(password);
 
-  auto transaction = co_await db_->newTransactionCoro();
-
-  try {
+  const auto work = [&](const db::TransactionPtr &transaction) -> drogon::Task<RegisteredUser> {
     auto userResult =
         co_await transaction->execSqlCoro("INSERT INTO users (email, password_hash) VALUES ($1, $2) RETURNING id",
                                            email, passwordHash);
@@ -57,10 +56,10 @@ drogon::Task<RegisteredUser> AuthService::registerUser(std::string email, std::s
                                        userId, std::string(seeds::kDefaultPaymentMethod));
 
     co_return RegisteredUser{userId};
+  };
+  try {
+    co_return co_await db::inTransaction(db_, work);
   } catch (const std::exception &e) {
-    // Postgres aborts the whole transaction after any error; rollback explicitly rather
-    // than relying on the Transaction destructor's implicit commit racing an aborted state.
-    transaction->rollback();
     // Substring match on what(), not a typed catch on drogon::orm::UniqueViolation/SqlError:
     // observed empirically (2026-09-05) that this Drogon version's async postgres path
     // (PgBatchConnection) throws a plain exception carrying the raw libpq error text, not
@@ -153,13 +152,13 @@ drogon::Task<bool> AuthService::confirmPasswordReset(std::string rawToken, std::
   auto userId = result[0]["user_id"].as<int64_t>();
   auto newHash = PasswordHasher::hash(newPassword);
 
-  auto transaction = co_await db_->newTransactionCoro();
-  co_await transaction->execSqlCoro("UPDATE users SET password_hash = $1 WHERE id = $2", newHash, userId);
-  // Decided 2c: a password reset invalidates ALL of the account's existing sessions -- a
-  // reset implies the account may have been compromised.
-  co_await transaction->execSqlCoro("DELETE FROM sessions WHERE user_id = $1", userId);
-  co_await transaction->execSqlCoro("DELETE FROM auth_tokens WHERE token_hash = $1", tokenHash);
-
+  co_await db::inTransaction(db_, [&](const db::TransactionPtr &transaction) -> drogon::Task<> {
+    co_await transaction->execSqlCoro("UPDATE users SET password_hash = $1 WHERE id = $2", newHash, userId);
+    // Decided 2c: a password reset invalidates ALL of the account's existing sessions -- a
+    // reset implies the account may have been compromised.
+    co_await transaction->execSqlCoro("DELETE FROM sessions WHERE user_id = $1", userId);
+    co_await transaction->execSqlCoro("DELETE FROM auth_tokens WHERE token_hash = $1", tokenHash);
+  });
   co_return true;
 }
 

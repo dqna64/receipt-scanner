@@ -35,7 +35,7 @@ A context-compaction continuation gets a NEW session id — the 2026-07-11 row c
 - The pre-push tests run in 6 parallel shards on the VPS, each with its own database (user, 71c). CI still runs plain ctest.
 - Lesson: Catch2 shards only add up to the whole suite with a fixed test order. The first version of the sharded runner (6bee538) used the default random order, so some tests ran twice and others not at all; it now passes `--order lex`.
 - Step 15, recurring transactions, is built (user, 74b): definitions, generation, the weekly digest and the Recurring page. The first date is occurrence 1, so the first payment gets a receipt too. Merging an invoice into a pending receipt keeps the receipt's values, as every merge does (user, 76b, over a built exception that let the invoice's values win). Deleting a definition's receipts unlocks its first date and interval (user, 76c).
-- Lesson: Drogon sends a transaction's COMMIT without waiting for it, so a query on another pooled connection right afterwards can miss the change. Work that depends on it belongs in the same transaction.
+- Lesson: Drogon sends a transaction's COMMIT without waiting for it, so a query on another pooled connection right afterwards can miss the change. Work that depends on it belongs in the same transaction. Since fixed: `db::inTransaction` waits for the commit and throws if it fails (user, 88b). Before that, a read on another connection straight after a commit missed it in 196 of 200 tries, and failed commits were reported as saved. Never open a transaction without it.
 
 ## 2026-12-27
 

@@ -2,6 +2,7 @@
 
 #include "auth/TokenUtils.h"
 #include "config/Env.h"
+#include "db/InTransaction.h"
 #include "receipts/ItemService.h"
 #include "receipts/ReceiptStates.h"
 #include "receipts/RowValues.h"
@@ -180,17 +181,12 @@ drogon::Task<std::variant<int64_t, ImageConflict>> ReceiptService::uploadReceipt
 
   const std::string provisionalKind(kDefaultKind);
   const std::string provisionalDirection(*rulesFor(kDefaultKind).canonicalDirection);
-  auto transaction = co_await db_->newTransactionCoro();
-  // Explicit rollback on every non-success exit: Drogon's Transaction commits in its
-  // destructor unless rolled back, so an exception (e.g. S3 failing on image 3 of 3) would
-  // otherwise commit the receipt with images 1-2. Same reasoning as AuthService::registerUser.
-  try {
+  co_return co_await db::inTransaction(db_, [&](const db::TransactionPtr &transaction) -> drogon::Task<std::variant<int64_t, ImageConflict>> {
     co_await lockUserImages(transaction, userId);
     if (!force) {
       auto conflict = co_await findConflict(transaction, userId, prepared);
       if (conflict) {
-        transaction->rollback();
-        co_return *conflict;
+        co_return *conflict; // nothing written yet
       }
     }
 
@@ -205,10 +201,7 @@ drogon::Task<std::variant<int64_t, ImageConflict>> ReceiptService::uploadReceipt
 
     co_await storeImages(transaction, userId, receiptId, prepared);
     co_return receiptId;
-  } catch (...) {
-    transaction->rollback();
-    throw;
-  }
+  });
 }
 
 drogon::Task<std::variant<std::monostate, ImageConflict>> ReceiptService::addImages(int64_t userId,
@@ -222,8 +215,7 @@ drogon::Task<std::variant<std::monostate, ImageConflict>> ReceiptService::addIma
 
   auto prepared = co_await prepareImages(images);
 
-  auto transaction = co_await db_->newTransactionCoro();
-  try { // rollback on every non-success exit -- see uploadReceipt
+  co_return co_await db::inTransaction(db_, [&](const db::TransactionPtr &transaction) -> drogon::Task<std::variant<std::monostate, ImageConflict>> {
     co_await lockUserImages(transaction, userId);
 
     // Counted under the lock, so two concurrent adds can't both fit under the cap.
@@ -237,8 +229,7 @@ drogon::Task<std::variant<std::monostate, ImageConflict>> ReceiptService::addIma
     if (!force) {
       auto conflict = co_await findConflict(transaction, userId, prepared);
       if (conflict) {
-        transaction->rollback();
-        co_return *conflict;
+        co_return *conflict; // nothing written yet
       }
     }
 
@@ -247,10 +238,7 @@ drogon::Task<std::variant<std::monostate, ImageConflict>> ReceiptService::addIma
     co_await transaction->execSqlCoro("UPDATE receipts SET scan_state = $1 WHERE id = $2",
                                       std::string(scan_state::kUploaded), receiptId);
     co_return std::monostate{};
-  } catch (...) {
-    transaction->rollback();
-    throw;
-  }
+  });
 }
 
 drogon::Task<> ReceiptService::validateReferences(const std::shared_ptr<drogon::orm::Transaction> &transaction,
@@ -269,8 +257,7 @@ drogon::Task<int64_t> ReceiptService::createManual(int64_t userId, const nlohman
   const auto &r = input.receipt;
   const auto audEquivalent = audEquivalentCents(r.totalCents, r.fxRateToAud);
 
-  auto transaction = co_await db_->newTransactionCoro();
-  try { // rollback on every non-success exit -- see uploadReceipt
+  co_return co_await db::inTransaction(db_, [&](const db::TransactionPtr &transaction) -> drogon::Task<int64_t> {
     co_await validateReferences(transaction, userId, r);
 
     // Born reviewed: reviewed_at set, proposed_at NULL -> is_confirmed immediately (spec Capture).
@@ -298,16 +285,12 @@ drogon::Task<int64_t> ReceiptService::createManual(int64_t userId, const nlohman
       }
     }
     co_return receiptId;
-  } catch (...) {
-    transaction->rollback();
-    throw;
-  }
+  });
 }
 
 drogon::Task<ReceiptSummary> ReceiptService::updateReceipt(int64_t userId, int64_t receiptId,
                                                            const nlohmann::json &body) {
-  auto transaction = co_await db_->newTransactionCoro();
-  try { // rollback on every non-success exit -- see uploadReceipt
+  co_return co_await db::inTransaction(db_, [&](const db::TransactionPtr &transaction) -> drogon::Task<ReceiptSummary> {
     auto current = co_await transaction->execSqlCoro(
         "SELECT kind, direction, total_cents, currency, merchant, store_name_raw, purchase_date::text AS purchase_date, "
         "payment_method_id, tax_deductible, note, fx_rate_to_aud::float8 AS fx_rate_to_aud "
@@ -367,10 +350,7 @@ drogon::Task<ReceiptSummary> ReceiptService::updateReceipt(int64_t userId, int64
     auto updated = co_await transaction->execSqlCoro(receiptSelect() + " WHERE id = $1", receiptId);
     auto summary = rowToSummary(updated[0]);
     co_return summary;
-  } catch (...) {
-    transaction->rollback();
-    throw;
-  }
+  });
 }
 
 drogon::Task<> ReceiptService::replaceIdentifiers(const std::shared_ptr<drogon::orm::Transaction> &transaction,

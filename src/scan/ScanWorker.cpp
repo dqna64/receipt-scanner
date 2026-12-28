@@ -1,6 +1,7 @@
 #include "ScanWorker.h"
 
 #include "config/Env.h"
+#include "db/InTransaction.h"
 #include "receipts/Errors.h"
 #include "receipts/ItemService.h"
 #include "receipts/JsonInput.h"
@@ -417,30 +418,23 @@ drogon::Task<> ScanWorker::applyResult(const Claim &claim, const ScanResult &res
                                              std::move(scanned));
     }
 
-    bool written = false;
-    auto transaction = co_await db_->newTransactionCoro();
-    try { // rollback on every non-success exit -- Drogon's Transaction commits in its destructor
+    const bool settled = co_await db::inTransaction(db_, [&](const db::TransactionPtr &transaction) -> drogon::Task<bool> {
       auto locked = co_await readSnapshot(transaction, claim, /*forUpdate=*/true);
       if (!locked) {
-        transaction->rollback();
-        co_return;
+        co_return true; // the claim went stale: nothing to write
       }
-      if (locked->updatedAt == before->updatedAt && locked->reviewed == before->reviewed &&
-          locked->itemCount == before->itemCount) {
-        if (locked->reviewed) {
-          co_await writeVerify(transaction, claim, result, taxonomy, *locked, scanDiff);
-        } else {
-          co_await writeExtraction(transaction, claim, result, taxonomy, *locked);
-        }
-        written = true;
+      if (locked->updatedAt != before->updatedAt || locked->reviewed != before->reviewed ||
+          locked->itemCount != before->itemCount) {
+        co_return false;
+      }
+      if (locked->reviewed) {
+        co_await writeVerify(transaction, claim, result, taxonomy, *locked, scanDiff);
       } else {
-        transaction->rollback();
+        co_await writeExtraction(transaction, claim, result, taxonomy, *locked);
       }
-    } catch (...) {
-      transaction->rollback();
-      throw;
-    }
-    if (written) {
+      co_return true;
+    });
+    if (settled) {
       co_return;
     }
   }

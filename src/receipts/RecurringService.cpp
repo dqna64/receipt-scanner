@@ -1,5 +1,6 @@
 #include "RecurringService.h"
 
+#include "db/InTransaction.h"
 #include "receipts/ItemService.h"
 #include "receipts/JsonInput.h"
 #include "receipts/Kinds.h"
@@ -184,8 +185,7 @@ drogon::Task<Recurring> RecurringService::create(int64_t userId, const nlohmann:
   validate(r);
 
   const auto day = co_await today();
-  auto transaction = co_await db_->newTransactionCoro();
-  try { // rollback on every non-success exit -- Drogon's Transaction commits in its destructor
+  co_return co_await db::inTransaction(db_, [&](const db::TransactionPtr &transaction) -> drogon::Task<Recurring> {
     co_await validateReferences(transaction, userId, r);
     auto rows = co_await transaction->execSqlCoro(
         "INSERT INTO recurring_transactions (user_id, name, merchant, kind, direction, expected_amount_cents, currency, "
@@ -201,10 +201,7 @@ drogon::Task<Recurring> RecurringService::create(int64_t userId, const nlohmann:
     auto created =
         co_await transaction->execSqlCoro("SELECT " + kColumns + " FROM recurring_transactions WHERE id = $1", id);
     co_return rowToRecurring(created[0]);
-  } catch (...) {
-    transaction->rollback();
-    throw;
-  }
+  });
 }
 
 drogon::Task<Recurring> RecurringService::update(int64_t userId, int64_t id, const nlohmann::json &body) {
@@ -214,9 +211,7 @@ drogon::Task<Recurring> RecurringService::update(int64_t userId, int64_t id, con
                                "purchase_receipt_id", "default_payment_method_id", "default_category_id",
                                "default_tax_deductible", "active"});
   const auto day = co_await today();
-  std::optional<Recurring> updated;
-  auto transaction = co_await db_->newTransactionCoro();
-  try { // rollback on every non-success exit -- see create
+  co_return co_await db::inTransaction(db_, [&](const db::TransactionPtr &transaction) -> drogon::Task<Recurring> {
     auto rows = co_await transaction->execSqlCoro(
         "SELECT " + kColumns + " FROM recurring_transactions WHERE id = $1 AND user_id = $2 FOR UPDATE", id, userId);
     if (rows.empty()) {
@@ -269,12 +264,8 @@ drogon::Task<Recurring> RecurringService::update(int64_t userId, int64_t id, con
     }
     auto saved =
         co_await transaction->execSqlCoro("SELECT " + kColumns + " FROM recurring_transactions WHERE id = $1", id);
-    updated = rowToRecurring(saved[0]);
-  } catch (...) {
-    transaction->rollback();
-    throw;
-  }
-  co_return *updated;
+    co_return rowToRecurring(saved[0]);
+  });
 }
 
 drogon::Task<> RecurringService::remove(int64_t userId, int64_t id) {
@@ -294,12 +285,11 @@ drogon::Task<int> RecurringService::generateDue() {
   int created = 0;
   for (const auto &row : due) {
     const auto id = row["id"].as<int64_t>();
-    auto transaction = co_await db_->newTransactionCoro();
-    try { // rollback on every non-success exit -- see create
-      const bool generated = co_await generateFor(transaction, id, day);
+    try {
+      const bool generated = co_await db::inTransaction(
+          db_, [&](const db::TransactionPtr &transaction) { return generateFor(transaction, id, day); });
       created += generated ? 1 : 0;
     } catch (const std::exception &e) {
-      transaction->rollback();
       LOG_ERROR << "recurring transaction " << id << ": " << e.what();
     }
   }

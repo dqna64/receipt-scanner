@@ -5,6 +5,7 @@
 #include <drogon/orm/DbClient.h>
 
 #include <cstddef>
+#include <vector>
 
 namespace receipt_scanner::test {
 
@@ -15,12 +16,12 @@ namespace receipt_scanner::test {
 // process exited just then, that thread would destroy it, join itself and abort.
 inline drogon::orm::DbClientPtr newTestDbClient(std::size_t connSize) {
   using config::envOr;
-  const auto *kept = new drogon::orm::DbClientPtr(drogon::orm::DbClient::newPgClient(
+  static auto &kept = *new std::vector<drogon::orm::DbClientPtr>(); // still referenced at exit, so not a leak
+  return kept.emplace_back(drogon::orm::DbClient::newPgClient(
       "host=" + envOr("DB_HOST", "127.0.0.1") + " port=" + envOr("DB_PORT", "5432") +
           " dbname=" + envOr("DB_NAME", "receipt_scanner") + "_test user=" + envOr("DB_USER", "receipt_scanner") +
           " password=" + envOr("DB_PASSWORD", ""),
       connSize));
-  return *kept;
 }
 
 } // namespace receipt_scanner::test

@@ -633,6 +633,9 @@ export function reviewView(
         scanDiff,
         h('div', { class: 'card' }, fields),
         itemsCard,
+        receipt.is_confirmed && receipt.source !== 'recurring' && receipt.kind !== 'refund' &&
+          receipt.kind !== 'reimbursement' &&
+          h('a', { class: 'small', href: `#/recurring?from=${id}` }, 'Make this recurring, or pay it off in instalments'),
         h('div', { class: 'actions-bar' }, status, ...buttons)));
   }
 

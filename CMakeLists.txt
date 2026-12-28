@@ -52,6 +52,11 @@ add_library(receipt_scanner_lib OBJECT
   src/receipts/ItemService.cpp
   src/receipts/ReferenceDataService.cpp
   src/receipts/MatchService.cpp
+  src/receipts/RecurrenceSchedule.cpp
+  src/receipts/RecurringService.cpp
+  src/notify/Notifier.cpp
+  src/notify/ReviewDigest.cpp
+  src/jobs/ScheduledJobs.cpp
   src/scan/AnthropicScanProvider.cpp
   src/scan/FakeScanProvider.cpp
   src/scan/MerchantMatcher.cpp
@@ -62,6 +67,7 @@ add_library(receipt_scanner_lib OBJECT
   src/controllers/ReceiptController.cpp
   src/controllers/ItemController.cpp
   src/controllers/ReferenceDataController.cpp
+  src/controllers/RecurringController.cpp
 )
 target_include_directories(receipt_scanner_lib PUBLIC src)
 target_link_libraries(receipt_scanner_lib PUBLIC

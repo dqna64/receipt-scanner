@@ -51,8 +51,7 @@ MerchantMatcher &merchantMatcher() {
 }
 
 ScanWorker &scanWorker() {
-  static notify::NoopNotifier notifier;
-  static ScanWorker worker(drogon::app().getDbClient(), receipts::imageStore(), scanProvider(), merchantMatcher(), notifier,
+  static ScanWorker worker(drogon::app().getDbClient(), receipts::imageStore(), scanProvider(), merchantMatcher(), notify::notifier(),
                            ScanWorkerConfig::fromEnv());
   return worker;
 }

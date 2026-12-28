@@ -43,8 +43,8 @@ public:
   drogon::Task<std::vector<Category>> list(int64_t userId);
   // Body: {"name": ..., "is_income": bool (default false)}.
   drogon::Task<Category> create(int64_t userId, const nlohmann::json &body);
-  // Partial. Flipping is_income is rejected while an item on a receipt of the other side uses
-  // the category. The check and the write share a transaction holding the category row FOR
+  // Partial. Flipping is_income is rejected while an item on a receipt of the other side uses the
+  // category, or a recurring definition of the other side has it as its default. The check and the write share a transaction holding the category row FOR
   // UPDATE, and item writes take FOR SHARE on it, so a concurrent item edit can't slip between.
   drogon::Task<Category> update(int64_t userId, int64_t id, const nlohmann::json &body);
   drogon::Task<> remove(int64_t userId, int64_t id);

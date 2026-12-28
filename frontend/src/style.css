@@ -33,7 +33,7 @@ h2 { font-size: 1.15rem; margin: 0 0 0.5rem; }
 .topbar { display: flex; justify-content: space-between; align-items: center; gap: 1rem;
           padding: 0.75rem 1rem; border-bottom: 1px solid var(--line); background: var(--card);
           position: sticky; top: 0; z-index: 1; }
-.topbar nav { display: flex; gap: 1rem; }
+.topbar nav { display: flex; gap: 0.25rem 1rem; flex-wrap: wrap; }
 .topbar a { color: var(--muted); text-decoration: none; }
 .topbar a.active { color: var(--text); font-weight: 600; }
 

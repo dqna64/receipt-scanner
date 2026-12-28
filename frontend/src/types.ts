@@ -118,6 +118,31 @@ export interface KindRules {
   uses_income_categories: boolean;
 }
 
+// GET /recurring: a definition that puts a receipt in the review queue whenever it comes due.
+export interface Recurring {
+  id: number;
+  name: string;
+  merchant: string | null; // null: receipts use the name
+  kind: Kind;
+  direction: 'inflow' | 'outflow';
+  expected_amount_cents: number;
+  currency: string;
+  interval_n: number;
+  interval_unit: 'day' | 'week' | 'month' | 'year';
+  anchor_date: string; // the first occurrence
+  occurrences_generated: number;
+  next_expected_date: string | null; // null once finished
+  end_date: string | null;
+  occurrences_total: number | null;
+  purchase_receipt_id: number | null; // what an instalment plan pays off
+  default_payment_method_id: number | null;
+  default_category_id: number | null;
+  default_tax_deductible: boolean;
+  active: boolean;
+  finished: boolean;
+  has_receipts: boolean; // while true, the first date and the interval are fixed
+}
+
 // GET /receipts/:id/images
 export interface ImageRef {
   id: number;

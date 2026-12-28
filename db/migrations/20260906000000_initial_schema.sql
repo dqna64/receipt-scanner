@@ -19,6 +19,9 @@ CREATE TABLE users (
   -- Beem'"), added to every scan's prompt. Capped so a runaway paste can't inflate every scan's cost.
   scanner_notes TEXT NOT NULL DEFAULT ''
     CONSTRAINT chk_scanner_notes_length CHECK (char_length(scanner_notes) <= 4000),
+  -- When the weekly digest was last sent, or skipped because nothing was pending. Starts at now, so
+  -- that a new user's first digest is next week's.
+  digest_checked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -92,8 +95,8 @@ CREATE TABLE recurring_transactions (
   interval_unit TEXT NOT NULL CHECK (interval_unit IN ('day', 'week', 'month', 'year')),
   anchor_date DATE NOT NULL,
   -- Single mutable progress counter (spec Recurring interval semantics) -- next date =
-  -- anchor + (occurrences_generated+1)*interval, clamped. Not re-derived from a clamped
-  -- date, which isn't cleanly invertible once month-end clamping applies.
+  -- anchor + occurrences_generated*interval, clamped (occurrence 1 is on the anchor itself). Not
+  -- re-derived from a clamped date, which isn't cleanly invertible once month-end clamping applies.
   occurrences_generated INTEGER NOT NULL DEFAULT 0,
   next_expected_date DATE NOT NULL,
   end_date DATE,
@@ -110,6 +113,7 @@ CREATE TABLE recurring_transactions (
   )
 );
 CREATE INDEX idx_recurring_user_id ON recurring_transactions(user_id);
+CREATE INDEX idx_recurring_due ON recurring_transactions(next_expected_date) WHERE active;
 
 -- The general TRANSACTIONS ledger (receipts, cash, income, transfers) -- "receipts" is a
 -- legacy name; an income/interest/salary row is a normal zero-image row or a scanned payslip.

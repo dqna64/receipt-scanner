@@ -1,5 +1,6 @@
 #include "auth/SodiumInit.h"
 #include "config/Env.h"
+#include "jobs/ScheduledJobs.h"
 #include "scan/ScanServices.h"
 #include "storage/VipsInit.h"
 
@@ -55,9 +56,12 @@ int main() {
   drogon::app().addDbClient(dbConfig);
 
   drogon::app().addListener("0.0.0.0", 8080).setThreadNum(4);
-  // The scan worker's poll timer needs the running main loop (and the DB client and
-  // S3 store, which come up with it), hence a beginning advice rather than starting it here.
-  drogon::app().registerBeginningAdvice([] { receipt_scanner::scan::startScanWorker(); });
+  // The timers need the running main loop (and the DB client and S3 store, which come up with
+  // it), hence a beginning advice rather than starting them here.
+  drogon::app().registerBeginningAdvice([] {
+    receipt_scanner::scan::startScanWorker();
+    receipt_scanner::jobs::startScheduledJobs();
+  });
   drogon::app().run();
   return 0;
 }

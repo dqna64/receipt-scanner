@@ -116,6 +116,13 @@ drogon::Task<Category> CategoryService::update(int64_t userId, int64_t id, const
         throw ValidationError(*isIncome ? "category is used by items on non-income receipts"
                                         : "category is used by items on income receipts");
       }
+      auto recurring = co_await transaction->execSqlCoro(
+          "SELECT 1 FROM recurring_transactions WHERE default_category_id = $1 "
+          "AND (kind IN " + incomeKindsSqlList() + ") <> $2 LIMIT 1",
+          id, *isIncome);
+      if (!recurring.empty()) {
+        throw ValidationError("category is the default of a recurring transaction of the other kind");
+      }
     }
 
     if (name) category.name = *name;

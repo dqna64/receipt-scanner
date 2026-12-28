@@ -33,6 +33,9 @@ A context-compaction continuation gets a NEW session id — the 2026-07-11 row c
 - Lesson: a lazy-loaded image whose width is still zero is never fetched, so the match card's photos load eagerly.
 - The match card also offers a merge when both receipts have photos (user, 71b).
 - The pre-push tests run in 6 parallel shards on the VPS, each with its own database (user, 71c). CI still runs plain ctest.
+- Lesson: Catch2 shards only add up to the whole suite with a fixed test order. The first version of the sharded runner (6bee538) used the default random order, so some tests ran twice and others not at all; it now passes `--order lex`.
+- Step 15, recurring transactions, is built (user, 74b): definitions, generation, the weekly digest and the Recurring page. The first date is occurrence 1, so the first payment gets a receipt too. Merging an invoice into a pending receipt keeps the receipt's values, as every merge does (user, 76b, over a built exception that let the invoice's values win). Deleting a definition's receipts unlocks its first date and interval (user, 76c).
+- Lesson: Drogon sends a transaction's COMMIT without waiting for it, so a query on another pooled connection right afterwards can miss the change. Work that depends on it belongs in the same transaction.
 
 ## 2026-12-27
 

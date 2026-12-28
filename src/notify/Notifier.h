@@ -25,4 +25,7 @@ public:
   drogon::Task<> notify(int64_t, std::string, nlohmann::json) override { co_return; }
 };
 
+// The app's notifier.
+Notifier &notifier();
+
 } // namespace receipt_scanner::notify

@@ -11,6 +11,7 @@ add_executable(unit_tests
   ledger_test.cpp
   scan_worker_test.cpp
   match_test.cpp
+  recurring_test.cpp
   anthropic_provider_test.cpp
 )
 target_link_libraries(unit_tests PRIVATE receipt_scanner_lib Catch2::Catch2WithMain)

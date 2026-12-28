@@ -2,7 +2,7 @@ import { api } from '../api';
 import { centsText, formatMoney, h, messageOf, parseCents } from '../dom';
 import { loadRefData, type RefData } from '../refdata';
 import { isBusy, statusOf } from '../status';
-import type { Identifier, ImageRef, Item, ItemTarget, Kind, KindRules, Receipt } from '../types';
+import type { Identifier, ImageRef, Item, ItemTarget, Kind, KindRules, Receipt, ScannedItem } from '../types';
 import { uploadAsOne } from '../upload-flow';
 import { matchPanel } from './match-panel';
 import { describeTarget, otherReceiptsPicker } from './target-picker';
@@ -156,7 +156,8 @@ export function reviewView(
       }
     }
     const live = (): DraftItem[] => rows.filter((row) => !row.deleted);
-    const rowByKey = (key: number): DraftItem | undefined => live().find((row) => row.key === key);
+    // The row's targets on this receipt. A deleted one keeps its key, so that undoing brings the link back.
+    const liveTargets = (row: DraftItem): DraftItem[] => live().filter((other) => row.targetKeys.includes(other.key));
 
     const fields = h('div', { class: 'stack' });
     const scanDiff = h('div', { class: 'card stack warn-card', hidden: true });
@@ -262,7 +263,7 @@ export function reviewView(
       const diff = receipt.scan_diff ?? {};
       const income = draft.kind === 'income';
       const currency = draft.currency.trim().toUpperCase();
-      const lines: { label: string; recorded: string; scanned: string; use: () => void }[] = [];
+      const lines: { label: string; recorded: string; scanned: string; use: () => void; also?: string }[] = [];
       const { total_cents: total, currency: scannedCurrency, purchase_date: date, merchant } = diff;
       if (total !== undefined && scannedCurrency !== undefined) {
         const recorded = parseCents(draft.total);
@@ -271,7 +272,12 @@ export function reviewView(
             label: income ? 'Net pay' : 'Total',
             recorded: recorded === null ? draft.total : formatMoney(recorded, currency || 'AUD'),
             scanned: formatMoney(total, scannedCurrency),
-            use: () => { draft.total = centsText(total); draft.currency = scannedCurrency; },
+            use: () => {
+              draft.total = centsText(total);
+              draft.currency = scannedCurrency;
+              useScannedItems(diff.items ?? []);
+            },
+            also: itemEffect(diff.items ?? []),
           });
         }
       }
@@ -288,13 +294,78 @@ export function reviewView(
         h('h2', {}, 'The photo doesn’t match what you recorded'),
         ...lines.map((line) => h('div', { class: 'line' },
           h('span', {}, h('strong', {}, `${line.label}: `),
-            `you recorded ${line.recorded || 'nothing'}, the scan says ${line.scanned}`),
+            `you recorded ${line.recorded || 'nothing'}, the scan says ${line.scanned}${line.also ?? ''}`),
           h('button', { type: 'button', class: 'link', 'aria-label': `Use the scanned ${line.label.toLowerCase()}`,
                         onclick: () => { line.use(); renderFields(); updateSum(); } }, 'Use scanned'))),
         h('p', { class: 'muted small' }, 'To keep what you recorded, mark the receipt reviewed as it is.'));
     }
 
     // ---- items ----
+
+    // Pairs each scanned item with the row of the same name, ignoring case and spacing. Only exact
+    // names, because pairing the wrong two would quietly change the wrong amount.
+    function pairItems(scanned: ScannedItem[]): [ScannedItem, DraftItem | undefined][] {
+      const plain = (name: string | null): string => (name ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+      const free = live();
+      return scanned.map((item) => {
+        const at = plain(item.name) ? free.findIndex((row) => plain(row.name) === plain(item.name)) : -1;
+        return [item, at < 0 ? undefined : free.splice(at, 1)[0]];
+      });
+    }
+
+    // What taking the scanned total does to the items, for the text next to its button.
+    function itemEffect(scanned: ScannedItem[]): string {
+      const pairs = pairItems(scanned);
+      const added = pairs.filter(([, row]) => !row).length;
+      const changed = pairs.filter(([item, row]) => row && parseCents(row.amount) !== item.amount_cents).length;
+      const items = (n: number): string => `${n} item${n === 1 ? '' : 's'}`;
+      const parts = [changed && `changes ${items(changed)}`, added && `adds ${items(added)}`].filter(Boolean);
+      return parts.length ? `. Using it also ${parts.join(' and ')}` : '';
+    }
+
+    // A row with a scanned item's name takes its amount and keeps the rest; other scanned items are
+    // added; rows the scan doesn't have stay, since a photo may show only part of the receipt.
+    function useScannedItems(scanned: ScannedItem[]): void {
+      const income = rulesOf(draft.kind).uses_income_categories;
+      for (const [item, row] of pairItems(scanned)) {
+        const quantity = item.quantity?.toString();
+        if (row) {
+          row.amount = centsText(item.amount_cents);
+          row.quantity = quantity ?? row.quantity;
+          continue;
+        }
+        const category = ref.categories.find((c) => c.id === item.category_id && c.is_income === income);
+        rows.push({ key: nextKey++, saved: null, name: item.name ?? '', amount: centsText(item.amount_cents),
+                    quantity: quantity ?? '', categoryId: category?.id ?? null,
+                    tagIds: item.tag_ids.filter((id) => ref.tags.some((tag) => tag.id === id)),
+                    targetKeys: [], foreignTargets: [], deleted: false });
+      }
+      renderItems();
+    }
+
+    const targetIds = (row: DraftItem): string =>
+      JSON.stringify([...liveTargets(row).map((other) => other.saved?.id ?? 0),
+                      ...row.foreignTargets.map((target) => target.id)].sort((a, b) => a - b));
+
+    // What saving would do to a row, or null for nothing.
+    function changeOf(row: DraftItem): { label: string; tone: string } | null {
+      if (row.deleted) return { label: 'Deleted', tone: 'bad' };
+      if (!row.saved) return { label: 'New', tone: 'ok' };
+      const cents = parseCents(row.amount);
+      if (cents !== row.saved.amount_cents) {
+        return { label: `Modified, was ${formatMoney(row.saved.amount_cents, receipt.currency)}`, tone: 'todo' };
+      }
+      const same = Object.keys(itemChanges(row)).length === 0 &&
+        targetIds(row) === JSON.stringify(row.saved.target_item_ids);
+      return same ? null : { label: 'Modified', tone: 'todo' };
+    }
+
+    function renderMarker(row: DraftItem, marker: HTMLElement): void {
+      const change = changeOf(row);
+      marker.hidden = change === null;
+      marker.className = `badge small ${change?.tone ?? ''}`;
+      marker.textContent = change?.label ?? '';
+    }
 
     function categoryOptions(row: DraftItem): [number | null, string][] {
       const income = rulesOf(draft.kind).uses_income_categories;
@@ -306,7 +377,7 @@ export function reviewView(
     // "For: ..." with each item on another receipt linking to that receipt, in a new tab so that
     // unsaved edits here survive.
     function targetLabel(row: DraftItem): HTMLElement | false {
-      const names: (string | HTMLElement)[] = row.targetKeys.map((key) => rowByKey(key)?.name || 'an item');
+      const names: (string | HTMLElement)[] = liveTargets(row).map((other) => other.name || 'an item');
       names.push(...row.foreignTargets.map((target) =>
         h('a', { href: `#/receipts/${target.receipt_id}`, target: '_blank' }, describeTarget(target))));
       return names.length > 0 &&
@@ -314,6 +385,15 @@ export function reviewView(
     }
 
     function itemRow(row: DraftItem): HTMLLIElement {
+      const marker = h('span', {});
+      renderMarker(row, marker);
+      if (row.deleted) {
+        return h('li', { class: 'item' },
+          h('div', { class: 'line' }, marker,
+            h('s', { class: 'muted' }, `${row.name || 'Unnamed'} ${row.amount}`),
+            h('button', { class: 'link', type: 'button', 'aria-label': `Undo deleting ${row.name || 'the item'}`,
+                          onclick: () => { row.deleted = false; renderItems(); } }, 'Undo')));
+      }
       const name = input(row.name, (v) => (row.name = v), { placeholder: 'Item', 'aria-label': 'Item name' });
       const amount = input(row.amount, (v) => (row.amount = v),
         { inputmode: 'decimal', class: 'money', 'aria-label': 'Amount' });
@@ -328,7 +408,8 @@ export function reviewView(
           });
           return h('label', { class: 'check' }, box, tag.name);
         }));
-      return h('li', { class: 'item' },
+      const li = h('li', { class: 'item' },
+        marker,
         h('div', { class: 'row' }, name, amount),
         h('div', { class: 'row' },
           category,
@@ -337,18 +418,19 @@ export function reviewView(
             'Remove')),
         targetLabel(row),
         tags);
+      for (const event of ['input', 'change']) li.addEventListener(event, () => renderMarker(row, marker));
+      return li;
     }
 
     function renderItems(): void {
-      itemList.replaceChildren(...live().map(itemRow));
-      if (!live().length) itemList.replaceChildren(h('li', { class: 'muted small' }, 'No items.'));
+      itemList.replaceChildren(...rows.map(itemRow));
+      if (!rows.length) itemList.replaceChildren(h('li', { class: 'muted small' }, 'No items.'));
       updateSum();
     }
 
     function removeRow(row: DraftItem): void {
       if (row.saved) row.deleted = true;
       else rows = rows.filter((r) => r !== row);
-      for (const other of rows) other.targetKeys = other.targetKeys.filter((key) => key !== row.key);
       renderItems();
     }
 
@@ -367,7 +449,7 @@ export function reviewView(
       const done = (): void => { dialog.close(); dialog.remove(); };
       const isTarget = live().some((other) => other.targetKeys.includes(row.key));
       const candidates = live().filter((other) => other !== row && (parseCents(other.amount) ?? 0) > 0 &&
-                                                  other.targetKeys.length === 0 && other.foreignTargets.length === 0);
+                                                  liveTargets(other).length === 0 && other.foreignTargets.length === 0);
       const boxes = candidates.map((other) => [other, h('input', { type: 'checkbox', checked: row.targetKeys.includes(other.key) })] as const);
       const paysBack = draft.kind === 'refund' || draft.kind === 'reimbursement';
       const others = isTarget ? null
@@ -491,8 +573,8 @@ export function reviewView(
 
     // The server's copy of a row that save() has already written. Throws, and save() shows the
     // message, if the row has none, rather than sending "null" as an item id.
-    function savedOf(row: DraftItem | undefined): Item {
-      if (!row?.saved) throw new Error('An item was not saved. Reload the receipt and try again.');
+    function savedOf(row: DraftItem): Item {
+      if (!row.saved) throw new Error('An item was not saved. Reload the receipt and try again.');
       return row.saved;
     }
 
@@ -532,7 +614,7 @@ export function reviewView(
           }
         }
         const wanted = (row: DraftItem): number[] =>
-          [...row.targetKeys.map((key) => savedOf(rowByKey(key)).id), ...row.foreignTargets.map((target) => target.id)].sort((a, b) => a - b);
+          [...liveTargets(row).map((other) => savedOf(other).id), ...row.foreignTargets.map((target) => target.id)].sort((a, b) => a - b);
         const changed = rows.filter((row) =>
           JSON.stringify(wanted(row)) !== JSON.stringify(savedOf(row).target_item_ids));
         changed.sort((a, b) => wanted(a).length - wanted(b).length);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "receipts/LedgerInput.h"
 #include "scan/MerchantMatcher.h"
 
 #include <drogon/utils/coroutine.h>
@@ -8,6 +9,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 // Compares two descriptions of a transaction. Shared by verify scans (the record vs the photo) and
 // by merging one receipt into another (the kept one vs the one merged in).
@@ -27,5 +29,9 @@ struct ReceiptFacts {
 // raw store name can dilute the similarity. A field that either side lacks is not compared.
 drogon::Task<nlohmann::json> contradictedFields(MerchantMatcher &matcher, double merchantThreshold,
                                                 ReceiptFacts recorded, ReceiptFacts found);
+
+// Adds the found items to a diff whose total is contradicted, as "items": taking the found total
+// usually means taking their amounts too. Does nothing if the total agrees.
+void addFoundItems(nlohmann::json &diff, const std::vector<receipts::ItemInput> &items);
 
 } // namespace receipt_scanner::scan

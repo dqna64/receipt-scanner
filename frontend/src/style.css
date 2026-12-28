@@ -133,6 +133,7 @@ main.wide { max-width: 72rem; }
 .items .item { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.6rem 0; border-bottom: 1px solid var(--line); }
 .items .item:last-child { border-bottom: none; }
 .items .item p { margin: 0; }
+.items .item > .badge { align-self: flex-start; }
 .items details label { display: inline-flex; margin-right: 0.75rem; }
 .actions-bar { position: sticky; bottom: 0; display: flex; justify-content: flex-end; align-items: center; gap: 0.5rem;
                padding: 0.75rem 0 calc(0.75rem + env(safe-area-inset-bottom)); background: var(--bg);

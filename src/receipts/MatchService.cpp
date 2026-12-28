@@ -3,6 +3,7 @@
 #include "config/Env.h"
 #include "db/InTransaction.h"
 #include "receipts/Errors.h"
+#include "receipts/ItemService.h"
 #include "receipts/ReceiptStates.h"
 #include "receipts/RowValues.h"
 #include "scan/FieldComparison.h"
@@ -280,10 +281,6 @@ drogon::Task<ReceiptSummary> MatchService::mergeFrom(int64_t userId, int64_t tar
   requireMergeable(target, source);
   const auto diff =
       co_await scan::contradictedFields(matcher_, config_.merchantThreshold, target.facts, source.facts);
-  auto evidence = nlohmann::json::object();
-  if (!diff.empty()) {
-    evidence["scan_diff"] = diff;
-  }
   const bool staysReviewed = target.reviewed && diff.empty();
   const auto fxRate = target.fxRateToAud ? target.fxRateToAud : source.fxRateToAud;
   const auto audEquivalent = audEquivalentCents(target.facts.totalCents, fxRate);
@@ -305,8 +302,25 @@ drogon::Task<ReceiptSummary> MatchService::mergeFrom(int64_t userId, int64_t tar
         "SELECT $1::bigint, user_id, label, value FROM receipt_identifiers WHERE receipt_id = $2 "
         "ON CONFLICT (receipt_id, value_normalized) DO NOTHING",
         targetId, sourceId);
+    auto evidence = nlohmann::json::object();
+    if (!diff.empty()) {
+      evidence["scan_diff"] = diff;
+    }
     if (lockedTarget.itemCount == 0) {
       co_await transaction->execSqlCoro("UPDATE items SET receipt_id = $1 WHERE receipt_id = $2", targetId, sourceId);
+    } else if (!diff.empty()) {
+      auto dropped = co_await ItemService(transaction).list(userId, sourceId);
+      std::vector<ItemInput> found;
+      for (const auto &item : dropped) {
+        ItemInput input;
+        input.name = item.name;
+        input.quantity = item.quantity;
+        input.amountCents = item.amountCents;
+        input.categoryId = item.categoryId;
+        input.tagIds = item.tagIds;
+        found.push_back(std::move(input));
+      }
+      scan::addFoundItems(evidence["scan_diff"], found);
     }
     co_await transaction->execSqlCoro(
         "UPDATE recurring_transactions SET purchase_receipt_id = $1 WHERE purchase_receipt_id = $2", targetId, sourceId);

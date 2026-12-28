@@ -56,7 +56,8 @@ public:
   // source. The target's own values win: the source fills only its empty fields, and gives its items
   // only if the target has none. Images (past the per-receipt cap too) and document numbers are
   // added to the target's. If the source contradicts a reviewed target, the target goes back to
-  // review with a scan_diff, exactly as after a verify scan; if not, it stays reviewed.
+  // review with a scan_diff, exactly as after a verify scan; if not, it stays reviewed. When the
+  // totals differ, the scan_diff lists the source's items that the target didn't take.
   //
   // The source must not be reviewed, so no item on another receipt can be linked to its items.
   // Throws ReceiptNotFoundError; ValidationError for a reviewed source, one receipt given twice, or

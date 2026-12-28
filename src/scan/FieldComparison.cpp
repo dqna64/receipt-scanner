@@ -30,4 +30,21 @@ drogon::Task<nlohmann::json> contradictedFields(MerchantMatcher &matcher, double
   co_return diff;
 }
 
+void addFoundItems(nlohmann::json &diff, const std::vector<receipts::ItemInput> &items) {
+  if (!diff.contains("total_cents") || items.empty()) {
+    return;
+  }
+  auto found = nlohmann::json::array();
+  for (const auto &item : items) {
+    auto entry = nlohmann::json::object();
+    entry["name"] = item.name ? nlohmann::json(*item.name) : nlohmann::json(nullptr);
+    entry["quantity"] = item.quantity ? nlohmann::json(*item.quantity) : nlohmann::json(nullptr);
+    entry["amount_cents"] = item.amountCents;
+    entry["category_id"] = item.categoryId ? nlohmann::json(*item.categoryId) : nlohmann::json(nullptr);
+    entry["tag_ids"] = item.tagIds;
+    found.push_back(std::move(entry));
+  }
+  diff["items"] = std::move(found);
+}
+
 } // namespace receipt_scanner::scan

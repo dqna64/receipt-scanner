@@ -52,6 +52,15 @@ export interface ScanDiff {
   currency?: string;
   purchase_date?: string;
   merchant?: string;
+  items?: ScannedItem[]; // only with a total, and not if the receipt took the scan's items itself
+}
+
+export interface ScannedItem {
+  name: string | null;
+  quantity: number | null;
+  amount_cents: number;
+  category_id: number | null;
+  tag_ids: number[];
 }
 
 // The body of every non-2xx response; a duplicate_image 409 also names the existing image.

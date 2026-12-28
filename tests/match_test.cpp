@@ -312,6 +312,10 @@ TEST_CASE("merge: a contradiction sends the target to review with a diff; its va
     CHECK((*merged.scanDiff)["total_cents"] == 5150);
     CHECK((*merged.scanDiff)["purchase_date"] == "2026-12-03");
     CHECK_FALSE(merged.scanDiff->contains("merchant"));
+    REQUIRE(merged.scanDiff->contains("items")); // offered on the review screen, since the target keeps its own
+    CHECK((*merged.scanDiff)["items"].size() == 1);
+    CHECK((*merged.scanDiff)["items"][0]["name"] == "item");
+    CHECK((*merged.scanDiff)["items"][0]["amount_cents"] == 5150);
     auto amount = co_await count("SELECT sum(amount_cents)::bigint FROM items WHERE receipt_id = $1", target);
     CHECK(amount == 5000);
   }());

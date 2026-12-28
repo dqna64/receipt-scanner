@@ -416,6 +416,13 @@ drogon::Task<> ScanWorker::applyResult(const Claim &claim, const ScanResult &res
                            result.purchaseDate};
       scanDiff = co_await contradictedFields(merchantMatcher_, config_.merchantMatchThreshold, std::move(recorded),
                                              std::move(scanned));
+      if (before->itemCount > 0) { // otherwise the scan's items are written to the receipt itself
+        std::vector<receipts::ItemInput> found;
+        for (const auto &item : result.items) {
+          found.push_back(toItemInput(item, before->kind, taxonomy));
+        }
+        addFoundItems(scanDiff, found);
+      }
     }
 
     const bool settled = co_await db::inTransaction(db_, [&](const db::TransactionPtr &transaction) -> drogon::Task<bool> {

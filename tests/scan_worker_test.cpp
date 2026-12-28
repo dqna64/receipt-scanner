@@ -322,7 +322,12 @@ TEST_CASE("worker: verify scan that matches keeps a reviewed receipt confirmed, 
 TEST_CASE("worker: verify scan that mismatches sends a reviewed receipt to review, overwriting nothing", "[scan]") {
   auto service = receiptService();
   FakeScanProvider provider([](const std::vector<std::string> &, const ScanContext &context) -> drogon::Task<ScanResult> {
-    co_return result(context, 2400, "Woolworths Metro", "2026-10-01");
+    auto scanned = result(context, 2400, "Woolworths Metro", "2026-10-01");
+    ScannedItem milk;
+    milk.name = "Milk";
+    milk.amountCents = 2400;
+    scanned.items.push_back(milk);
+    co_return scanned;
   });
   RecordingNotifier notifier;
   auto worker = makeWorker(provider, notifier);
@@ -343,7 +348,8 @@ TEST_CASE("worker: verify scan that mismatches sends a reviewed receipt to revie
     auto rawTotal = co_await text("SELECT raw_ocr_json->>'total_cents' FROM receipts WHERE id = $1", receiptId);
     CHECK(rawTotal == "2400"); // the provider's own response is kept as it was
     REQUIRE(receipt->scanDiff.has_value());
-    const bool onlyTheTotal = *receipt->scanDiff == body(R"({"total_cents": 2400, "currency": "AUD"})");
+    const bool onlyTheTotal = *receipt->scanDiff == body(R"({"total_cents": 2400, "currency": "AUD", "items": [
+        {"name": "Milk", "quantity": null, "amount_cents": 2400, "category_id": null, "tag_ids": []}]})");
     CHECK(onlyTheTotal);
 
     // Reviewing it settles the mismatch, so there is nothing left to explain.

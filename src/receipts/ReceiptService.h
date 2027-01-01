@@ -2,6 +2,7 @@
 
 #include "receipts/Errors.h"
 #include "receipts/LedgerInput.h"
+#include "receipts/ReceiptFilters.h"
 #include "storage/ImageNormalizer.h"
 #include "storage/ImageStore.h"
 
@@ -60,6 +61,13 @@ struct ReceiptSummary {
 struct ImageRef {
   int64_t id;
   std::string createdAt;
+};
+
+// A merchant, with what quick-add should prefill for it, taken from its latest reviewed purchase.
+struct RecentMerchant {
+  std::string name;
+  std::optional<int64_t> suggestedCategoryId; // none unless all of that purchase's items share one
+  std::optional<int64_t> suggestedPaymentMethodId;
 };
 
 struct ImageLocation {
@@ -124,15 +132,15 @@ public:
   // The same, on the given client or transaction. Also used by MatchService.
   static drogon::Task<std::optional<ReceiptSummary>> findReceipt(drogon::orm::DbClientPtr db, int64_t userId,
                                                                  int64_t receiptId);
-  // Which receipts listReceipts returns: all of them newest first; the review queue
-  // (in_review_queue: needs_review or an unreviewed failed scan) oldest first, so the queue is
-  // worked from the oldest capture; or the
-  // confirmed ones (is_confirmed) newest first, which are the ones another receipt's items may
-  // attribute to.
-  enum class ListFilter { All, ReviewQueue, Reviewed };
+  // GET /receipts: newest first, except for the review queue (see ReceiptFilters::isOldestFirst).
   // Offset-paginated.
   drogon::Task<std::vector<ReceiptSummary>> listReceipts(int64_t userId, int limit, int offset,
-                                                         ListFilter filter = ListFilter::All);
+                                                         ReceiptFilters filters = {});
+  // Those of userId's receipts that `ids` names, in that order. Used for search results.
+  drogon::Task<std::vector<ReceiptSummary>> receiptsByIds(int64_t userId, std::vector<int64_t> ids);
+
+  // GET /merchants: where userId has bought something, the latest first, for autocompletion.
+  drogon::Task<std::vector<RecentMerchant>> recentMerchants(int64_t userId);
 
   // Throws ReceiptNotFoundError if receiptId isn't owned by userId (callers translate to a
   // 404, never a 403 -- spec API conventions, no existence leak).

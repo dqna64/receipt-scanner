@@ -1,5 +1,5 @@
 import { api } from '../api';
-import { centsText, formatMoney, h, messageOf, parseCents } from '../dom';
+import { centsText, formatMoney, h, messageOf, parseCents, todayInSydney } from '../dom';
 import { loadRefData, type RefData } from '../refdata';
 import type { Kind, Receipt, Recurring } from '../types';
 
@@ -18,7 +18,7 @@ function every(n: number, unit: Unit): string {
 function datesDue(first: string, n: number, unit: Unit, endDate: string | null, total: number | null): string[] {
   const start = new Date(`${first}T00:00:00Z`);
   if (Number.isNaN(start.getTime()) || !Number.isInteger(n) || n < 1) return [];
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Sydney' }).format(new Date());
+  const today = todayInSydney();
   const last = endDate && endDate < today ? endDate : today;
   const dates: string[] = [];
   for (let k = 0; total === null || k < total; k++) {

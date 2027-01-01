@@ -28,7 +28,7 @@ drogon::Task<> wipeAuthTables(const drogon::orm::DbClientPtr &db) {
 
 } // namespace
 
-TEST_CASE("registration seeds categories + cash payment method, in one transaction", "[auth]") {
+TEST_CASE("registration seeds categories + payment methods, in one transaction", "[auth]") {
   const auto &db = testClient();
   AuthService authService(db);
 
@@ -45,10 +45,12 @@ TEST_CASE("registration seeds categories + cash payment method, in one transacti
     REQUIRE(categoryCount[0]["income_n"].as<int64_t>() == 4);
 
     auto paymentMethods =
-        co_await db->execSqlCoro("SELECT name, stored_value FROM payment_methods WHERE user_id = $1", user.userId);
-    REQUIRE(paymentMethods.size() == 1);
-    REQUIRE(paymentMethods[0]["name"].as<std::string>() == "cash");
+        co_await db->execSqlCoro("SELECT name, stored_value FROM payment_methods WHERE user_id = $1 ORDER BY name", user.userId);
+    REQUIRE(paymentMethods.size() == 2);
+    REQUIRE(paymentMethods[0]["name"].as<std::string>() == "card");
     REQUIRE(paymentMethods[0]["stored_value"].as<bool>() == false);
+    REQUIRE(paymentMethods[1]["name"].as<std::string>() == "cash");
+    REQUIRE(paymentMethods[1]["stored_value"].as<bool>() == false);
 
     co_await wipeAuthTables(db);
   }());

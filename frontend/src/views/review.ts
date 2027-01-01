@@ -3,6 +3,7 @@ import { centsText, formatMoney, h, messageOf, parseCents } from '../dom';
 import { loadRefData, type RefData } from '../refdata';
 import { isBusy, statusOf } from '../status';
 import type { Identifier, ImageRef, Item, ItemTarget, Kind, KindRules, Receipt, ScannedItem } from '../types';
+import { openZoom } from './zoom';
 import { uploadAsOne } from '../upload-flow';
 import { matchPanel } from './match-panel';
 import { describeTarget, otherReceiptsPicker } from './target-picker';
@@ -109,7 +110,8 @@ export function reviewView(
     });
     return h('div', { class: 'photos' },
       images.length
-        ? images.map((image) => h('a', { href: `/api/v1/images/${image.id}`, target: '_blank' },
+        ? images.map((image) => h('button', { type: 'button', class: 'photo', 'aria-label': 'Enlarge photo',
+                                              onclick: () => openZoom(`/api/v1/images/${image.id}`) },
             h('img', { src: `/api/v1/images/${image.id}`, alt: 'Receipt photo', loading: 'lazy' })))
         : h('p', { class: 'muted' }, 'No photo.'),
       h('div', { class: 'line' }, note, h('button', { class: 'link', onclick: () => picker.click() }, 'Add photo'), picker));

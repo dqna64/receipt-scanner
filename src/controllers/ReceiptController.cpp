@@ -5,6 +5,7 @@
 #include "receipts/JsonInput.h"
 #include "receipts/MatchService.h"
 #include "receipts/ReceiptService.h"
+#include "receipts/SearchProvider.h"
 #include "scan/ScanServices.h"
 #include "storage/ImageNormalizer.h"
 
@@ -13,7 +14,9 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <exception>
+#include <string_view>
 
 namespace receipt_scanner {
 
@@ -71,6 +74,32 @@ nlohmann::json toJson(const ReceiptSummary &r) {
 
 receipts::MatchService matchService() {
   return receipts::MatchService(drogon::app().getDbClient(), scan::merchantMatcher(), receipts::MatchConfig::fromEnv());
+}
+
+constexpr std::string_view kSearchPath = "/api/v1/search";
+
+struct Page {
+  int limit = 50;
+  int offset = 0;
+};
+
+// ?limit= (at most 200) and ?offset=. Throws ValidationError.
+Page parsePage(const std::function<std::string(const std::string &)> &parameter) {
+  const auto number = [&](const std::string &name, int fallback) {
+    const auto text = parameter(name);
+    int value = fallback;
+    if (!text.empty()) {
+      const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+      if (error != std::errc{} || end != text.data() + text.size()) {
+        throw receipts::ValidationError(name + " must be a whole number");
+      }
+    }
+    return value;
+  };
+  Page page;
+  page.limit = std::clamp(number("limit", page.limit), 1, 200);
+  page.offset = std::max(number("offset", 0), 0);
+  return page;
 }
 
 // The merge request's source_id. Throws ValidationError.
@@ -183,35 +212,46 @@ drogon::Task<> ReceiptController::listImages(drogon::HttpRequestPtr req,
   }
 }
 
+// GET /receipts, and GET /search, which adds ?q= to the same filters.
 drogon::Task<> ReceiptController::list(drogon::HttpRequestPtr req,
                                         std::function<void(const drogon::HttpResponsePtr &)> callback) {
-  int limit = 50;
-  int offset = 0;
-  if (!req->getParameter("limit").empty()) {
-    limit = std::clamp(std::stoi(req->getParameter("limit")), 1, 200);
+  try {
+    const auto parameter = [&](const std::string &name) { return req->getParameter(name); };
+    const auto page = parsePage(parameter);
+    const auto filters = receipts::ReceiptFilters::parse(parameter);
+    const auto userId = currentUserId(req);
+    ReceiptService service(drogon::app().getDbClient(), receipts::imageStore(), receipts::imageNormalizer());
+    std::vector<ReceiptSummary> found;
+    if (req->path() == kSearchPath) {
+      receipts::PgSearchProvider search(drogon::app().getDbClient());
+      auto ids = co_await search.search(userId, parameter("q"), filters, page.limit, page.offset);
+      found = co_await service.receiptsByIds(userId, ids);
+    } else {
+      found = co_await service.listReceipts(userId, page.limit, page.offset, filters);
+    }
+    auto body = nlohmann::json::array();
+    for (const auto &receipt : found) {
+      body.push_back(toJson(receipt));
+    }
+    callback(jsonResponse(drogon::k200OK, body));
+  } catch (...) {
+    callback(http::errorResponseFor(std::current_exception()));
   }
-  if (!req->getParameter("offset").empty()) {
-    offset = std::max(0, std::stoi(req->getParameter("offset")));
-  }
+}
 
+drogon::Task<> ReceiptController::merchants(drogon::HttpRequestPtr req,
+                                             std::function<void(const drogon::HttpResponsePtr &)> callback) {
   ReceiptService service(drogon::app().getDbClient(), receipts::imageStore(), receipts::imageNormalizer());
-  using ListFilter = ReceiptService::ListFilter;
-  const auto &state = req->getParameter("state");
-  auto filter = ListFilter::All;
-  if (state == "review_queue") {
-    filter = ListFilter::ReviewQueue;
-  } else if (state == "reviewed") {
-    filter = ListFilter::Reviewed;
-  } else if (!state.empty()) {
-    callback(errorResponse(drogon::k400BadRequest, "invalid_state", "state must be review_queue or reviewed"));
-    co_return;
+  auto merchants = co_await service.recentMerchants(currentUserId(req));
+  auto body = nlohmann::json::array();
+  for (const auto &merchant : merchants) {
+    auto entry = nlohmann::json::object();
+    entry["name"] = merchant.name;
+    entry["suggested_category_id"] = nullable(merchant.suggestedCategoryId);
+    entry["suggested_payment_method_id"] = nullable(merchant.suggestedPaymentMethodId);
+    body.push_back(std::move(entry));
   }
-  auto result = co_await service.listReceipts(currentUserId(req), limit, offset, filter);
-  nlohmann::json arr = nlohmann::json::array();
-  for (const auto &r : result) {
-    arr.push_back(toJson(r));
-  }
-  callback(jsonResponse(drogon::k200OK, arr));
+  callback(jsonResponse(drogon::k200OK, body));
 }
 
 drogon::Task<> ReceiptController::get(drogon::HttpRequestPtr req,

@@ -45,6 +45,8 @@ add_library(receipt_scanner_lib OBJECT
   src/storage/VipsInit.cpp
   src/storage/ImageNormalizer.cpp
   src/receipts/ReceiptService.cpp
+  src/receipts/ReceiptFilters.cpp
+  src/receipts/SearchProvider.cpp
   src/receipts/AppServices.cpp
   src/receipts/Kinds.cpp
   src/receipts/JsonInput.cpp

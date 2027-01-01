@@ -398,22 +398,48 @@ drogon::Task<std::optional<ReceiptSummary>> ReceiptService::findReceipt(drogon::
 }
 
 drogon::Task<std::vector<ReceiptSummary>> ReceiptService::listReceipts(int64_t userId, int limit, int offset,
-                                                                       ListFilter filter) {
-  std::string where = " WHERE user_id = $1 ORDER BY created_at DESC, id DESC";
-  if (filter == ListFilter::ReviewQueue) {
-    where = " WHERE user_id = $1 AND in_review_queue ORDER BY created_at, id";
-  } else if (filter == ListFilter::Reviewed) {
-    where = " WHERE user_id = $1 AND is_confirmed ORDER BY created_at DESC, id DESC";
-  }
+                                                                       ReceiptFilters filters) {
+  const std::string order = filters.isOldestFirst() ? "created_at, id" : "created_at DESC, id DESC";
   auto result = co_await db_->execSqlCoro(
       // Bare LIMIT/OFFSET placeholders have no column to infer a type from, so Postgres
       // defaults them to bigint -- explicit ::int casts keep that in sync with the int
       // (4-byte) binary params Drogon actually binds here, avoiding a param-size mismatch.
-      receiptSelect() + where + " LIMIT $2::int OFFSET $3::int", userId, limit, offset);
+      receiptSelect() + " WHERE " + ReceiptFilters::condition() + " ORDER BY " + order +
+          " LIMIT $3::int OFFSET $4::int",
+      userId, filters.json(), limit, offset);
   std::vector<ReceiptSummary> out;
   out.reserve(result.size());
   for (const auto &row : result) {
     out.push_back(rowToSummary(row));
+  }
+  co_return out;
+}
+
+drogon::Task<std::vector<ReceiptSummary>> ReceiptService::receiptsByIds(int64_t userId, std::vector<int64_t> ids) {
+  auto result = co_await db_->execSqlCoro(
+      receiptSelect() + " JOIN jsonb_array_elements_text($2::jsonb) WITH ORDINALITY AS wanted(receipt_id, position) "
+                        "ON v_receipt_state.id = wanted.receipt_id::bigint WHERE user_id = $1 ORDER BY wanted.position",
+      userId, nlohmann::json(ids).dump());
+  std::vector<ReceiptSummary> out;
+  out.reserve(result.size());
+  for (const auto &row : result) {
+    out.push_back(rowToSummary(row));
+  }
+  co_return out;
+}
+
+drogon::Task<std::vector<RecentMerchant>> ReceiptService::recentMerchants(int64_t userId) {
+  auto result = co_await db_->execSqlCoro(
+      "SELECT merchant, payment_method_id, (SELECT CASE WHEN count(category_id) = count(*) "
+      "AND min(category_id) = max(category_id) THEN min(category_id) END FROM items i WHERE i.receipt_id = latest.id) "
+      "AS category_id FROM (SELECT DISTINCT ON (lower(merchant)) id, merchant, payment_method_id, created_at "
+      "FROM v_receipt_state WHERE user_id = $1 AND is_confirmed AND kind = 'purchase' AND merchant IS NOT NULL "
+      "ORDER BY lower(merchant), created_at DESC, id DESC) latest ORDER BY created_at DESC, id DESC LIMIT 200",
+      userId);
+  std::vector<RecentMerchant> out;
+  for (const auto &row : result) {
+    out.push_back(RecentMerchant{row["merchant"].as<std::string>(), optInt(row, "category_id"),
+                                 optInt(row, "payment_method_id")});
   }
   co_return out;
 }

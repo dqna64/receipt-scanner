@@ -52,8 +52,10 @@ drogon::Task<RegisteredUser> AuthService::registerUser(std::string email, std::s
       co_await transaction->execSqlCoro("INSERT INTO categories (user_id, name, is_income) VALUES ($1, $2, true)",
                                          userId, std::string(name));
     }
-    co_await transaction->execSqlCoro("INSERT INTO payment_methods (user_id, name, stored_value) VALUES ($1, $2, false)",
-                                       userId, std::string(seeds::kDefaultPaymentMethod));
+    for (auto name : seeds::kPaymentMethods) {
+      co_await transaction->execSqlCoro(
+          "INSERT INTO payment_methods (user_id, name, stored_value) VALUES ($1, $2, false)", userId, std::string(name));
+    }
 
     co_return RegisteredUser{userId};
   };

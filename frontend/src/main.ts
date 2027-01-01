@@ -1,13 +1,15 @@
 import { api, events } from './api';
 import { historyView } from './views/history';
+import { filtersFrom } from './views/history-filters';
 import { loginView } from './views/login';
 import { nextPending, pendingCount, queueView } from './views/queue';
+import { quickAddView } from './views/quick-add';
 import { recurringView } from './views/recurring';
 import { reviewView } from './views/review';
 import { settingsView } from './views/settings';
 import { uploadView } from './views/upload';
 
-// Hash router: #/upload, #/history, #/review, #/receipts/:id[?suggest=:id], #/recurring[?from=:id], #/settings, #/login. Each view
+// Hash router: #/upload, #/add, #/history[?<filters>], #/review, #/receipts/:id[?suggest=:id], #/recurring[?from=:id], #/settings, #/login. Each view
 // renders into #app and may return a cleanup function (views that poll stop).
 type Cleanup = () => void;
 
@@ -30,11 +32,7 @@ const upload: View = () => uploadView(app, { onUploaded: (ids) => { justUploaded
 const routes = new Map<string, View>([
   ['/login', () => loginView(app, { onDone: () => go('/upload') })],
   ['/upload', upload],
-  ['/history', () => {
-    const highlight = justUploaded;
-    justUploaded = [];
-    return historyView(app, { highlight });
-  }],
+  ['/add', () => quickAddView(app)],
   ['/review', () => queueView(app)],
   ['/settings', () => settingsView(app)],
 ]);
@@ -62,6 +60,17 @@ function recurringRoute(path: string): View | null {
   return () => recurringView(app, match[1] === undefined ? {} : { from: Number(match[1]) });
 }
 
+// The filters are in the address, so that Back from a receipt returns to the same list.
+function historyRoute(path: string): View | null {
+  const match = /^\/history(?:\?(.*))?$/.exec(path);
+  if (!match) return null;
+  return () => {
+    const highlight = justUploaded;
+    justUploaded = [];
+    return historyView(app, { highlight, filters: filtersFrom(match[1] ?? '') });
+  };
+}
+
 function go(path: string): void {
   if (location.hash === `#${path}`) route();
   else location.hash = path;
@@ -70,7 +79,7 @@ function go(path: string): void {
 function route(): void {
   cleanup?.();
   const path = location.hash.slice(1) || '/upload';
-  const view = receiptRoute(path) ?? recurringRoute(path) ?? routes.get(path) ?? upload;
+  const view = receiptRoute(path) ?? recurringRoute(path) ?? historyRoute(path) ?? routes.get(path) ?? upload;
   topbar.hidden = path === '/login';
   app.classList.toggle('wide', path.startsWith('/receipts/'));
   for (const link of topbar.querySelectorAll('a')) {

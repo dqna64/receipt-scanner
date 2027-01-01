@@ -2,16 +2,19 @@ import { api } from '../api';
 import { formatMoney, h, messageOf } from '../dom';
 import { isBusy, statusOf, TRACE } from '../status';
 import type { Receipt, ReceiptMatch } from '../types';
+import { historyFilters, type Filters } from './history-filters';
 import { uploadAsOne } from '../upload-flow';
 
 const PAGE = 50;
 const POLL_MS = 2500;
 
-// All transactions, newest first, with the live status trace. Polls while any shown receipt is
+// The transactions that match the search and filters, last added first, with the live status trace. Polls while any shown receipt is
 // still uploaded/scanning, and once a scan lands says whether it may be a duplicate. `highlight`
 // holds ids just uploaded. Returns a cleanup function that
 // stops polling when the view is left.
-export function historyView(container: HTMLElement, { highlight = [] }: { highlight?: number[] } = {}): () => void {
+export function historyView(container: HTMLElement,
+  { highlight = [], filters = {} }: { highlight?: number[]; filters?: Filters } = {}): () => void {
+  let loads = 0; // numbers the requests, so that a slow answer can't replace a later one
   let receipts: Receipt[] = [];
   let exhausted = false;
   const matched = new Set<number>(); // receipts whose scan landed here and that match another one
@@ -22,16 +25,26 @@ export function historyView(container: HTMLElement, { highlight = [] }: { highli
   const error = h('p', { class: 'error', role: 'alert' });
 
   async function load(offset: number): Promise<void> {
+    const request = ++loads;
     try {
-      const page = await api<Receipt[]>('/receipts', { query: { limit: PAGE, offset } });
+      const page = await api<Receipt[]>(filters.q ? '/search' : '/receipts', { query: { ...filters, limit: PAGE, offset } });
+      if (request !== loads || stopped) return;
       receipts = offset === 0 ? page : receipts.concat(page);
       exhausted = page.length < PAGE;
       error.textContent = '';
       render();
     } catch (e) {
+      if (request !== loads) return;
       error.textContent = messageOf(e);
     }
     schedule();
+  }
+
+  function applyFilters(next: Filters): void {
+    filters = next;
+    const query = new URLSearchParams(next).toString();
+    history.replaceState(null, '', `#/history${query ? `?${query}` : ''}`); // no hashchange, so the view stays
+    void load(0);
   }
 
   // Re-fetches only the busy rows, so polling costs one small request per scanning receipt.
@@ -113,10 +126,12 @@ export function historyView(container: HTMLElement, { highlight = [] }: { highli
   function render(): void {
     list.replaceChildren(...receipts.map(row));
     more.hidden = exhausted;
-    if (!receipts.length) list.replaceChildren(h('li', { class: 'muted' }, 'Nothing yet. Upload a receipt to start.'));
+    if (!receipts.length) list.replaceChildren(h('li', { class: 'muted' },
+      Object.keys(filters).length ? 'Nothing matches.' : 'Nothing yet. Upload a receipt to start.'));
   }
 
-  container.replaceChildren(h('section', { class: 'stack' }, h('h1', {}, 'History'), error, list, more));
+  container.replaceChildren(h('section', { class: 'stack' }, h('h1', {}, 'History'),
+    historyFilters(filters, applyFilters), error, list, more));
   void load(0);
   return () => {
     stopped = true;

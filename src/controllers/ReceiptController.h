@@ -16,6 +16,10 @@ public:
                 "receipt_scanner::filters::SessionAuthFilter");
   ADD_METHOD_TO(ReceiptController::list, "/api/v1/receipts", drogon::Get,
                 "receipt_scanner::filters::SessionAuthFilter");
+  ADD_METHOD_TO(ReceiptController::list, "/api/v1/search", drogon::Get,
+                "receipt_scanner::filters::SessionAuthFilter");
+  ADD_METHOD_TO(ReceiptController::merchants, "/api/v1/merchants", drogon::Get,
+                "receipt_scanner::filters::SessionAuthFilter");
   ADD_METHOD_TO(ReceiptController::get, "/api/v1/receipts/{1}", drogon::Get,
                 "receipt_scanner::filters::SessionAuthFilter");
   ADD_METHOD_TO(ReceiptController::remove, "/api/v1/receipts/{1}", drogon::Delete,
@@ -41,6 +45,8 @@ public:
   drogon::Task<> listImages(drogon::HttpRequestPtr req,
                              std::function<void(const drogon::HttpResponsePtr &)> callback, int64_t id);
   drogon::Task<> list(drogon::HttpRequestPtr req, std::function<void(const drogon::HttpResponsePtr &)> callback);
+  drogon::Task<> merchants(drogon::HttpRequestPtr req,
+                            std::function<void(const drogon::HttpResponsePtr &)> callback);
   drogon::Task<> get(drogon::HttpRequestPtr req, std::function<void(const drogon::HttpResponsePtr &)> callback,
                       int64_t id);
   drogon::Task<> remove(drogon::HttpRequestPtr req, std::function<void(const drogon::HttpResponsePtr &)> callback,

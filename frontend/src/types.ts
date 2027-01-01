@@ -119,6 +119,13 @@ export interface PaymentMethod {
   stored_value: boolean;
 }
 
+// GET /merchants: where the user has bought something, with what quick-add should prefill.
+export interface RecentMerchant {
+  name: string;
+  suggested_category_id: number | null;
+  suggested_payment_method_id: number | null;
+}
+
 // GET /kinds: the server's kind rules (Kinds.h), so the client keeps no copy.
 export interface KindRules {
   name: Kind;

@@ -39,6 +39,11 @@ export function formatMoney(cents: number, currency: string): string {
   }
 }
 
+// Today's date in Sydney, as YYYY-MM-DD: the calendar the server uses (spec: Australia/Sydney).
+export function todayInSydney(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Sydney' }).format(new Date());
+}
+
 // Cents -> the text a money input shows ("-2.50"), without currency symbols or grouping.
 export function centsText(cents: number): string {
   const sign = cents < 0 ? '-' : '';

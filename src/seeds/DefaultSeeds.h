@@ -6,7 +6,7 @@
 namespace receipt_scanner::seeds {
 
 // Per-user template constants applied at registration (spec Auth, decided: registration
-// seeds THAT user's own categories + "cash" payment method -- NOT global migration rows,
+// seeds THAT user's own categories + "card" and "cash" payment methods -- NOT global migration rows,
 // because tenancy is real multi-user; each tenant owns and can edit its own copy).
 
 // "fees & charges", "discounts" and "tax" are where the scanner puts an adjustment line (a
@@ -26,6 +26,7 @@ inline constexpr std::array<std::string_view, 4> kIncomeCategories = {
     "other-income",
 };
 
-inline constexpr std::string_view kDefaultPaymentMethod = "cash";
+// Quick-add preselects "card" for a purchase (frontend/src/views/quick-add.ts).
+inline constexpr std::array<std::string_view, 2> kPaymentMethods = {"card", "cash"};
 
 } // namespace receipt_scanner::seeds

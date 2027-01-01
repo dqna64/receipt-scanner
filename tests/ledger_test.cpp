@@ -34,6 +34,7 @@ using receipt_scanner::receipts::kDirections;
 using receipt_scanner::receipts::kKinds;
 using receipt_scanner::receipts::NotFoundError;
 using receipt_scanner::receipts::ConflictError;
+using receipt_scanner::receipts::ReceiptFilters;
 using receipt_scanner::receipts::ReceiptNotFoundError;
 using receipt_scanner::receipts::ReceiptService;
 using receipt_scanner::receipts::ScannerNotesService;
@@ -62,6 +63,10 @@ trantor::EventLoop &testLoop() {
   }();
   (void)started;
   return *loopThread.getLoop();
+}
+
+ReceiptFilters filterByState(const std::string &state) {
+  return ReceiptFilters::parse([&](const std::string &name) { return name == "state" ? state : std::string(); });
 }
 
 ReceiptService receiptService() {
@@ -486,8 +491,9 @@ TEST_CASE("patch: editing keeps a reviewed receipt reviewed; reviewed=true confi
         "VALUES ($1, 'purchase', 'outflow', 'scanned', 'scan_failed') RETURNING id",
         userId);
     auto failedId = failed[0]["id"].as<int64_t>();
-    using ListFilter = ReceiptService::ListFilter;
-    auto queue = co_await service.listReceipts(userId, 50, 0, ListFilter::ReviewQueue);
+    const auto inQueue = filterByState("review_queue");
+    const auto isReviewed = filterByState("reviewed");
+    auto queue = co_await service.listReceipts(userId, 50, 0, inQueue);
     REQUIRE(queue.size() == 2);
     CHECK(queue[0].id == pendingId);
     CHECK(queue[1].id == failedId);
@@ -501,9 +507,9 @@ TEST_CASE("patch: editing keeps a reviewed receipt reviewed; reviewed=true confi
     // stays scan_failed.
     auto enteredByHand = body(R"({"merchant": "Bakery", "total_cents": 650, "reviewed": true})");
     co_await service.updateReceipt(userId, failedId, enteredByHand);
-    auto emptied = co_await service.listReceipts(userId, 50, 0, ListFilter::ReviewQueue);
+    auto emptied = co_await service.listReceipts(userId, 50, 0, inQueue);
     CHECK(emptied.empty());
-    auto confirmed = co_await service.listReceipts(userId, 50, 0, ListFilter::Reviewed);
+    auto confirmed = co_await service.listReceipts(userId, 50, 0, isReviewed);
     REQUIRE(confirmed.size() == 3);
     CHECK(confirmed[0].id == failedId);
     CHECK(confirmed[1].id == pendingId);

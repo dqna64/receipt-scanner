@@ -29,7 +29,7 @@ nlohmann::json toJson(const Tag &t) {
 }
 
 nlohmann::json toJson(const PaymentMethod &m) {
-  return nlohmann::json{{"id", m.id}, {"name", m.name}, {"stored_value", m.storedValue}};
+  return nlohmann::json{{"id", m.id}, {"name", m.name}, {"stored_value", m.storedValue}, {"is_default", m.isDefault}};
 }
 
 template <typename T> nlohmann::json toJsonArray(const std::vector<T> &entries) {

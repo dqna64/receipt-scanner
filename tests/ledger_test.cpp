@@ -1018,3 +1018,45 @@ TEST_CASE("reference data: tag rename and payment-method partial update", "[ledg
     CHECK(updatedByB);
   }());
 }
+
+TEST_CASE("payment methods: one default per user, which a rename keeps and a delete clears", "[ledger]") {
+  PaymentMethodService paymentMethods(testDb());
+  drogon::sync_wait([&]() -> drogon::Task<> {
+    co_await wipe();
+    auto userA = co_await registerUser("default-a@example.com");
+    auto userB = co_await registerUser("default-b@example.com");
+    const std::string defaultOf = "SELECT COALESCE(max(id), 0) FROM payment_methods WHERE is_default AND user_id = $1";
+    auto cashA = co_await idOf("payment_methods", userA, "cash");
+    auto cardA = co_await idOf("payment_methods", userA, "card");
+    auto cardB = co_await idOf("payment_methods", userB, "card");
+
+    auto makeDefault = body(R"({"is_default": true})");
+    auto changed = co_await paymentMethods.update(userA, cashA, makeDefault);
+    CHECK(changed.isDefault);
+    CHECK(changed.name == "cash");
+    auto afterChange = co_await scalar(defaultOf, userA);
+    auto untouchedB = co_await scalar(defaultOf, userB);
+    CHECK(afterChange == cashA);
+    CHECK(untouchedB == cardB);
+
+    // Refused changes leave the old default in place.
+    auto notMine = co_await throws<NotFoundError>(paymentMethods.update(userA, cardB, makeDefault));
+    auto takenName = body(R"({"name": "Cash", "is_default": true})");
+    auto clash = co_await throws<ConflictError>(paymentMethods.update(userA, cardA, takenName));
+    CHECK(notMine);
+    CHECK(clash);
+    auto afterRefusals = co_await scalar(defaultOf, userA);
+    CHECK(afterRefusals == cashA);
+
+    auto rename = body(R"({"name": "Wallet"})");
+    auto renamed = co_await paymentMethods.update(userA, cashA, rename);
+    CHECK(renamed.isDefault);
+    auto none = body(R"({"is_default": false})");
+    auto cleared = co_await paymentMethods.update(userA, cashA, none);
+    CHECK_FALSE(cleared.isDefault);
+
+    co_await paymentMethods.remove(userB, cardB);
+    auto afterDelete = co_await scalar(defaultOf, userB);
+    CHECK(afterDelete == 0);
+  }());
+}

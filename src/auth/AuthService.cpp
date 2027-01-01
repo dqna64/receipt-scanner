@@ -54,7 +54,8 @@ drogon::Task<RegisteredUser> AuthService::registerUser(std::string email, std::s
     }
     for (auto name : seeds::kPaymentMethods) {
       co_await transaction->execSqlCoro(
-          "INSERT INTO payment_methods (user_id, name, stored_value) VALUES ($1, $2, false)", userId, std::string(name));
+          "INSERT INTO payment_methods (user_id, name, is_default) VALUES ($1, $2, $3)", userId, std::string(name),
+          name == seeds::kDefaultPaymentMethod);
     }
 
     co_return RegisteredUser{userId};

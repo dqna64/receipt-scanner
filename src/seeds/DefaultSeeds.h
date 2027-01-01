@@ -26,7 +26,7 @@ inline constexpr std::array<std::string_view, 4> kIncomeCategories = {
     "other-income",
 };
 
-// Quick-add preselects "card" for a purchase (frontend/src/views/quick-add.ts).
 inline constexpr std::array<std::string_view, 2> kPaymentMethods = {"card", "cash"};
+inline constexpr std::string_view kDefaultPaymentMethod = "card"; // the one with is_default set
 
 } // namespace receipt_scanner::seeds

@@ -38,9 +38,9 @@ function quickAddForm(ref: RefData, merchants: RecentMerchant[], onAdded: (id: n
   const direction = h('select', {}, options([['outflow', 'Money out'], ['inflow', 'Money in']], 'outflow'));
   const date = h('input', { type: 'date', required: true, value: todayInSydney() });
   const currency = h('input', { required: true, maxlength: 3, autocapitalize: 'characters', class: 'currency', value: 'AUD' });
-  const card = ref.paymentMethods.find((m) => m.name.toLowerCase() === 'card')?.id ?? 0;
+  const usual = ref.paymentMethods.find((m) => m.is_default)?.id ?? 0;
   const payment = h('select', {},
-    options([[0, 'Not set'], ...ref.paymentMethods.map((m): [number, string] => [m.id, m.name])], card));
+    options([[0, 'Not set'], ...ref.paymentMethods.map((m): [number, string] => [m.id, m.name])], usual));
   const tax = h('input', { type: 'checkbox' });
   const note = h('textarea', { rows: 2 });
   const error = h('p', { class: 'error', role: 'alert' });
@@ -71,7 +71,7 @@ function quickAddForm(ref: RefData, merchants: RecentMerchant[], onAdded: (id: n
       if (select.selectedIndex < 0) select.value = String(otherwise);
     };
     suggest(category, known?.suggested_category_id, 0);
-    suggest(payment, known?.suggested_payment_method_id, kind.value === 'purchase' ? card : 0);
+    suggest(payment, known?.suggested_payment_method_id, kind.value === 'purchase' ? usual : 0);
   }
   kind.addEventListener('change', () => { picked.delete(category); onKind(); });
   merchant.addEventListener('input', onMerchant);

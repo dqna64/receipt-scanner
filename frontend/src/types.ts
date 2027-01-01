@@ -116,7 +116,8 @@ export interface Tag {
 export interface PaymentMethod {
   id: number;
   name: string;
-  stored_value: boolean;
+  stored_value: boolean; // prepaid, such as a gift card: topping it up is the spending
+  is_default: boolean; // at most one per user
 }
 
 // GET /merchants: where the user has bought something, with what quick-add should prefill.

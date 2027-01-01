@@ -75,9 +75,11 @@ CREATE TABLE payment_methods (
   id BIGSERIAL PRIMARY KEY,
   user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
-  stored_value BOOLEAN NOT NULL DEFAULT false
+  stored_value BOOLEAN NOT NULL DEFAULT false,
+  is_default BOOLEAN NOT NULL DEFAULT false -- quick-add preselects it for a purchase
 );
 CREATE INDEX idx_payment_methods_user_id ON payment_methods(user_id);
+CREATE UNIQUE INDEX uq_payment_methods_user_default ON payment_methods(user_id) WHERE is_default;
 CREATE UNIQUE INDEX uq_payment_methods_user_name ON payment_methods(user_id, lower(name));
 
 -- recurring_transactions.purchase_receipt_id -> receipts is added via ALTER after receipts

@@ -45,11 +45,13 @@ TEST_CASE("registration seeds categories + payment methods, in one transaction",
     REQUIRE(categoryCount[0]["income_n"].as<int64_t>() == 4);
 
     auto paymentMethods =
-        co_await db->execSqlCoro("SELECT name, stored_value FROM payment_methods WHERE user_id = $1 ORDER BY name", user.userId);
+        co_await db->execSqlCoro("SELECT name, stored_value, is_default FROM payment_methods WHERE user_id = $1 ORDER BY name", user.userId);
     REQUIRE(paymentMethods.size() == 2);
     REQUIRE(paymentMethods[0]["name"].as<std::string>() == "card");
+    REQUIRE(paymentMethods[0]["is_default"].as<bool>());
     REQUIRE(paymentMethods[0]["stored_value"].as<bool>() == false);
     REQUIRE(paymentMethods[1]["name"].as<std::string>() == "cash");
+    REQUIRE_FALSE(paymentMethods[1]["is_default"].as<bool>());
     REQUIRE(paymentMethods[1]["stored_value"].as<bool>() == false);
 
     co_await wipeAuthTables(db);

@@ -30,6 +30,7 @@ struct PaymentMethod {
   int64_t id;
   std::string name;
   bool storedValue;
+  bool isDefault; // quick-add preselects it for a purchase; at most one per user
 };
 
 // Expense and income categories, one taxonomy split by is_income. Names are unique per side,
@@ -81,7 +82,7 @@ public:
   drogon::Task<std::vector<PaymentMethod>> list(int64_t userId);
   // Body: {"name": ..., "stored_value": bool (default false)}.
   drogon::Task<PaymentMethod> create(int64_t userId, const nlohmann::json &body);
-  // Partial: {"name"?, "stored_value"?}, applied in a single UPDATE.
+  // Partial: {"name"?, "stored_value"?, "is_default"?}. Making one the default ends the previous one.
   drogon::Task<PaymentMethod> update(int64_t userId, int64_t id, const nlohmann::json &body);
   drogon::Task<> remove(int64_t userId, int64_t id);
 

@@ -141,7 +141,7 @@ main.wide { max-width: 72rem; }
 .actions-bar [role=status] { margin-right: auto; }
 
 summary { cursor: pointer; }
-.line > input[type=search] { flex: 1; }
+.line > input:not([type=checkbox]) { flex: 1; }
 .filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 0.6rem; margin-top: 0.6rem; }
 .filters input, .filters select { width: 100%; }
 

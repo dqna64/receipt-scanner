@@ -45,7 +45,8 @@ Tag rowToTag(const drogon::orm::Row &row) {
 }
 
 PaymentMethod rowToPaymentMethod(const drogon::orm::Row &row) {
-  return PaymentMethod{row["id"].as<int64_t>(), row["name"].as<std::string>(), row["stored_value"].as<bool>()};
+  return PaymentMethod{row["id"].as<int64_t>(), row["name"].as<std::string>(), row["stored_value"].as<bool>(),
+                       row["is_default"].as<bool>()};
 }
 
 // Deletes `table` row `id` if it's userId's; NotFoundError (with `noun`) otherwise.
@@ -196,7 +197,8 @@ drogon::Task<> TagService::remove(int64_t userId, int64_t id) {
 
 drogon::Task<std::vector<PaymentMethod>> PaymentMethodService::list(int64_t userId) {
   auto rows = co_await db_->execSqlCoro(
-      "SELECT id, name, stored_value FROM payment_methods WHERE user_id = $1 ORDER BY lower(name), id", userId);
+      "SELECT id, name, stored_value, is_default FROM payment_methods WHERE user_id = $1 ORDER BY lower(name), id",
+      userId);
   std::vector<PaymentMethod> methods;
   for (const auto &row : rows) {
     methods.push_back(rowToPaymentMethod(row));
@@ -214,7 +216,7 @@ drogon::Task<PaymentMethod> PaymentMethodService::create(int64_t userId, const n
   std::optional<drogon::orm::Result> result;
   try {
     result = co_await db_->execSqlCoro("INSERT INTO payment_methods (user_id, name, stored_value) VALUES ($1, $2, $3) "
-                                       "RETURNING id, name, stored_value",
+                                       "RETURNING id, name, stored_value, is_default",
                                        userId, name, storedValue);
   } catch (...) {
     rethrowAsConflictIfDuplicate("payment method");
@@ -224,26 +226,39 @@ drogon::Task<PaymentMethod> PaymentMethodService::create(int64_t userId, const n
 
 drogon::Task<PaymentMethod> PaymentMethodService::update(int64_t userId, int64_t id, const nlohmann::json &body) {
   in::requireObject(body);
-  in::rejectUnknownKeys(body, {"name", "stored_value"});
+  in::rejectUnknownKeys(body, {"name", "stored_value", "is_default"});
   std::optional<std::string> name;
   std::optional<bool> storedValue;
+  std::optional<bool> isDefault;
   in::setIfPresent(body, "name", name, in::requiredString);
   in::setIfPresent(body, "stored_value", storedValue, in::boolean);
+  in::setIfPresent(body, "is_default", isDefault, in::boolean);
 
-  // One statement, so absent fields keep their current value atomically -- no read-then-write.
-  std::optional<drogon::orm::Result> result;
+  const auto work = [&](const db::TransactionPtr &transaction) -> drogon::Task<PaymentMethod> {
+    if (isDefault.value_or(false)) {
+      // The lock makes two simultaneous changes of default take turns, or the later one would
+      // violate uq_payment_methods_user_default.
+      co_await transaction->execSqlCoro("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", userId);
+      co_await transaction->execSqlCoro(
+          "UPDATE payment_methods SET is_default = false WHERE user_id = $1 AND is_default AND id <> $2", userId, id);
+    }
+    auto rows = co_await transaction->execSqlCoro(
+        "UPDATE payment_methods SET name = COALESCE($1, name), stored_value = COALESCE($2, stored_value), "
+        "is_default = COALESCE($3, is_default) WHERE id = $4 AND user_id = $5 "
+        "RETURNING id, name, stored_value, is_default",
+        name, storedValue, isDefault, id, userId);
+    if (rows.empty()) {
+      throw NotFoundError("payment method not found");
+    }
+    co_return rowToPaymentMethod(rows[0]);
+  };
+  std::optional<PaymentMethod> updated;
   try {
-    result = co_await db_->execSqlCoro(
-        "UPDATE payment_methods SET name = COALESCE($1, name), stored_value = COALESCE($2, stored_value) "
-        "WHERE id = $3 AND user_id = $4 RETURNING id, name, stored_value",
-        name, storedValue, id, userId);
+    updated = co_await db::inTransaction(db_, work);
   } catch (...) {
     rethrowAsConflictIfDuplicate("payment method");
   }
-  if (result->empty()) {
-    throw NotFoundError("payment method not found");
-  }
-  co_return rowToPaymentMethod((*result)[0]);
+  co_return *updated;
 }
 
 drogon::Task<> PaymentMethodService::remove(int64_t userId, int64_t id) {

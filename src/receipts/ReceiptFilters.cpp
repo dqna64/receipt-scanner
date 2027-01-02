@@ -45,12 +45,25 @@ ReceiptFilters ReceiptFilters::parse(const std::function<std::string(const std::
   oneOf("direction", [](const auto &s) { return isKnownDirection(s); });
   oneOf("source", [](const auto &s) { return std::find(source::kAll.begin(), source::kAll.end(), s) != source::kAll.end(); });
   oneOf("tax_deductible", [](const auto &s) { return s == "true" || s == "false"; });
+  oneOf("counted", [](const auto &s) { return s == "spend" || s == "income"; });
+  // With `counted`, the dates and the category are those of the counted amounts, a condition of its own.
+  const std::string prefix = values.contains("counted") ? "counted_" : "";
   for (const std::string name : {"from", "to"}) {
     if (const auto text = parameter(name); !text.empty()) {
-      values[name] = json_input::date(nlohmann::json(text), name);
+      values[prefix + name] = json_input::date(nlohmann::json(text), name);
     }
   }
-  for (const std::string name : {"category_id", "tag_id", "payment_method_id"}) {
+  if (const auto text = parameter("category_id"); !text.empty()) {
+    if (!prefix.empty() && (text == "none" || text == "reimbursement")) {
+      values[prefix + "category_id"] = text;
+    } else {
+      values[prefix + "category_id"] = parseId(text, "category_id");
+    }
+  }
+  if (const auto text = parameter("currency"); !text.empty()) {
+    values["currency"] = json_input::currency(nlohmann::json(text), "currency");
+  }
+  for (const std::string name : {"tag_id", "payment_method_id"}) {
     if (const auto text = parameter(name); !text.empty()) {
       values[name] = parseId(text, name);
     }
@@ -82,6 +95,18 @@ const std::string &ReceiptFilters::condition() {
            when("merchant", "merchant ILIKE " + given("merchant") + " OR store_name_raw ILIKE " + given("merchant")) +
            when("kind", "kind = " + given("kind")) + when("direction", "direction = " + given("direction")) +
            when("source", "source = " + given("source")) +
+           when("currency", "currency = " + given("currency")) +
+           // Not correlated with the receipt, so that Postgres works the view out once and not per receipt.
+           when("counted", "v_receipt_state.id IN (SELECT c.receipt_id FROM v_category_amounts c "
+                           "WHERE c.user_id = $1 AND c.counts_on IS NOT NULL AND c.side = " + given("counted") +
+                               when("counted_from", "c.counts_on >= " + given("counted_from") + "::date") +
+                               when("counted_to", "c.counts_on <= " + given("counted_to") + "::date") +
+                               when("counted_category_id",
+                                    "CASE " + given("counted_category_id") +
+                                        " WHEN 'none' THEN c.category_id IS NULL AND c.kind <> 'reimbursement'"
+                                        " WHEN 'reimbursement' THEN c.category_id IS NULL AND c.kind = 'reimbursement'"
+                                        " ELSE c.category_id::text = " + given("counted_category_id") + " END") +
+                               ")") +
            when("payment_method_id", "payment_method_id = " + given("payment_method_id") + "::bigint") +
            when("tax_deductible", "tax_deductible = " + given("tax_deductible") + "::boolean") +
            onAnItem("category_id", "items f WHERE f.receipt_id = v_receipt_state.id AND f.category_id") +

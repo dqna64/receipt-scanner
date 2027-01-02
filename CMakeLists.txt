@@ -56,6 +56,8 @@ add_library(receipt_scanner_lib OBJECT
   src/receipts/MatchService.cpp
   src/receipts/RecurrenceSchedule.cpp
   src/receipts/RecurringService.cpp
+  src/stats/StatsService.cpp
+  src/stats/CsvExport.cpp
   src/notify/Notifier.cpp
   src/notify/ReviewDigest.cpp
   src/jobs/ScheduledJobs.cpp
@@ -70,6 +72,7 @@ add_library(receipt_scanner_lib OBJECT
   src/controllers/ItemController.cpp
   src/controllers/ReferenceDataController.cpp
   src/controllers/RecurringController.cpp
+  src/controllers/StatsController.cpp
 )
 target_include_directories(receipt_scanner_lib PUBLIC src)
 target_link_libraries(receipt_scanner_lib PUBLIC

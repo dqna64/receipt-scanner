@@ -277,7 +277,10 @@ SELECT
   -- has nothing proposed, but someone has to retry it, enter it by hand or delete it). A
   -- reviewed row whose verify-rescan failed stays out: its confirmed values still stand.
   ((r.proposed_at IS NOT NULL AND (r.reviewed_at IS NULL OR r.proposed_at > r.reviewed_at))
-   OR (r.scan_state = 'scan_failed' AND r.reviewed_at IS NULL)) AS in_review_queue
+   OR (r.scan_state = 'scan_failed' AND r.reviewed_at IS NULL)) AS in_review_queue,
+  -- The total in AUD: exact for an AUD receipt, at the user's own rate for another, NULL without one.
+  -- Approximate, so only the "combined" insight and the export use it.
+  CASE WHEN r.currency = 'AUD' THEN r.total_cents ELSE r.aud_equivalent_cents END AS aud_cents
 FROM receipts r;
 
 -- Receipt-level spend membership (monthly trend, tax-FY total, reconciliation inputs --
@@ -328,8 +331,95 @@ SELECT
 FROM items i
 JOIN v_income vi ON vi.id = i.receipt_id;
 
+-- Every counted cent by date and category, on the 'spend' or the 'income' side (spec Insights). The
+-- totals, the breakdowns and the History lists opened from them all read this view, so they agree.
+-- An item without targets counts in its own category, on its own receipt's date. An item with targets
+-- counts with them instead: in their categories and on their receipts' dates, split in proportion to
+-- their amounts. If a target is on the other side, the amount moves there with its sign flipped, so
+-- that income minus spend stays the same.
+-- A row without counts_on is in no period. A share of a target that isn't counted itself, because its
+-- receipt has no date or is waiting for review, has none: a repayment without its purchase would
+-- read as negative spend.
+-- Whatever a receipt's items don't add up to is a row without a category, so the rows add up to the
+-- receipts' totals. `receipt_id` is the receipt the money is from, not the target's, and `kind` is the
+-- kind of receipt the category came from, or is missing on.
+CREATE VIEW v_category_amounts AS
+WITH counted AS NOT MATERIALIZED (
+  SELECT item_id, receipt_id, user_id, currency, purchase_date, kind, category_id, 'spend' AS side,
+         signed_amount_cents AS amount_cents
+  FROM v_countable_spend_items
+  UNION ALL
+  SELECT item_id, receipt_id, user_id, currency, purchase_date, 'income', category_id, 'income', amount_cents
+  FROM v_income_items
+),
+remainders AS NOT MATERIALIZED (
+  SELECT r.id AS receipt_id, r.user_id, r.currency, r.purchase_date, r.kind, r.side,
+         r.total - COALESCE((SELECT SUM(c.amount_cents) FROM counted c WHERE c.receipt_id = r.id), 0) AS amount_cents
+  FROM (
+    SELECT id, user_id, currency, purchase_date, kind, 'spend' AS side, signed_spend_cents AS total FROM v_countable_spend
+    UNION ALL
+    SELECT id, user_id, currency, purchase_date, kind, 'income', total_cents FROM v_income
+  ) r
+),
+shares AS NOT MATERIALIZED (
+  SELECT c.receipt_id, c.user_id, c.currency, c.side, c.amount_cents,
+         tr.kind AS target_kind, t.category_id AS target_category_id,
+         CASE WHEN tr.kind = 'income' THEN 'income' ELSE 'spend' END AS target_side,
+         CASE WHEN tr.is_confirmed THEN tr.purchase_date END AS target_date,
+         t.amount_cents AS weight,
+         SUM(t.amount_cents) OVER (PARTITION BY c.user_id, c.item_id ORDER BY t.id) AS weight_so_far,
+         SUM(t.amount_cents) OVER (PARTITION BY c.user_id, c.item_id) AS weight_total
+  FROM counted c
+  JOIN item_attributions a ON a.item_id = c.item_id
+  JOIN items t ON t.id = a.target_item_id
+  JOIN v_receipt_state tr ON tr.id = t.receipt_id
+)
+SELECT user_id, receipt_id, currency, purchase_date AS counts_on, side, kind, category_id,
+       amount_cents::numeric AS amount_cents
+FROM counted c
+WHERE NOT EXISTS (SELECT 1 FROM item_attributions a WHERE a.item_id = c.item_id)
+UNION ALL
+-- Rounding the running total, not each share, makes the shares add up to the item to the cent.
+SELECT user_id, receipt_id, currency, target_date, target_side, target_kind, target_category_id,
+       (round(amount_cents * weight_so_far / weight_total)
+        - round(amount_cents * (weight_so_far - weight) / weight_total))
+       * CASE WHEN target_side = side THEN 1 ELSE -1 END
+FROM shares
+UNION ALL
+SELECT user_id, receipt_id, currency, purchase_date, side, kind, NULL, amount_cents
+FROM remainders
+WHERE amount_cents <> 0;
+
+-- What each receipt adds to the tax deductible total: a deductible purchase its total, and a refund or
+-- reimbursement minus the share of its items that is linked to such purchases. Read from the base view,
+-- because a purchase is deductible however it was paid, prepaid cards included. Every row has a date,
+-- its own, since a receipt without one is in no financial year.
+CREATE VIEW v_tax_deductible_amounts AS
+SELECT id AS receipt_id, user_id, purchase_date, merchant, currency, total_cents AS amount_cents
+FROM v_receipt_state
+WHERE is_confirmed AND tax_deductible AND purchase_date IS NOT NULL
+UNION ALL
+SELECT r.id, r.user_id, r.purchase_date, r.merchant, r.currency, -round(SUM(p.amount_cents))::bigint
+FROM (
+  SELECT i.user_id, i.receipt_id,
+         i.amount_cents
+         * SUM(t.amount_cents) FILTER (WHERE tr.is_confirmed AND tr.tax_deductible AND tr.purchase_date IS NOT NULL)
+         / SUM(t.amount_cents) AS amount_cents
+  FROM items i
+  JOIN item_attributions a ON a.item_id = i.id
+  JOIN items t ON t.id = a.target_item_id
+  JOIN v_receipt_state tr ON tr.id = t.receipt_id
+  GROUP BY i.user_id, i.receipt_id, i.id
+) p
+JOIN v_receipt_state r ON r.id = p.receipt_id AND r.user_id = p.user_id
+WHERE r.is_confirmed AND r.kind IN ('refund', 'reimbursement') AND r.purchase_date IS NOT NULL
+  AND p.amount_cents IS NOT NULL
+GROUP BY r.id, r.user_id, r.purchase_date, r.merchant, r.currency;
+
 -- migrate:down
 
+DROP VIEW IF EXISTS v_tax_deductible_amounts;
+DROP VIEW IF EXISTS v_category_amounts;
 DROP VIEW IF EXISTS v_income_items;
 DROP VIEW IF EXISTS v_countable_spend_items;
 DROP VIEW IF EXISTS v_income;

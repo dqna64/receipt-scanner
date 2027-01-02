@@ -1,6 +1,7 @@
 import { api, events } from './api';
 import { historyView } from './views/history';
 import { filtersFrom } from './views/history-filters';
+import { insightsView } from './views/insights';
 import { loginView } from './views/login';
 import { nextPending, pendingCount, queueView } from './views/queue';
 import { quickAddView } from './views/quick-add';
@@ -9,7 +10,7 @@ import { reviewView } from './views/review';
 import { settingsView } from './views/settings';
 import { uploadView } from './views/upload';
 
-// Hash router: #/upload, #/add, #/history[?<filters>], #/review, #/receipts/:id[?suggest=:id], #/recurring[?from=:id], #/settings, #/login. Each view
+// Hash router: #/upload, #/add, #/history[?<filters>], #/review, #/receipts/:id[?suggest=:id], #/recurring[?from=:id], #/insights[?<choices>], #/settings, #/login. Each view
 // renders into #app and may return a cleanup function (views that poll stop).
 type Cleanup = () => void;
 
@@ -71,6 +72,11 @@ function historyRoute(path: string): View | null {
   };
 }
 
+function insightsRoute(path: string): View | null {
+  const match = /^\/insights(?:\?(.*))?$/.exec(path);
+  return match && (() => insightsView(app, match[1] ?? ''));
+}
+
 function go(path: string): void {
   if (location.hash === `#${path}`) route();
   else location.hash = path;
@@ -79,7 +85,7 @@ function go(path: string): void {
 function route(): void {
   cleanup?.();
   const path = location.hash.slice(1) || '/upload';
-  const view = receiptRoute(path) ?? recurringRoute(path) ?? historyRoute(path) ?? routes.get(path) ?? upload;
+  const view = receiptRoute(path) ?? recurringRoute(path) ?? historyRoute(path) ?? insightsRoute(path) ?? routes.get(path) ?? upload;
   topbar.hidden = path === '/login';
   app.classList.toggle('wide', path.startsWith('/receipts/'));
   for (const link of topbar.querySelectorAll('a')) {

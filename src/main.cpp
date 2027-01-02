@@ -55,7 +55,9 @@ int main() {
   };
   drogon::app().addDbClient(dbConfig);
 
-  drogon::app().addListener("0.0.0.0", 8080).setThreadNum(4);
+  drogon::app()
+      .addListener(envOr("LISTEN_ADDRESS", "0.0.0.0"), static_cast<uint16_t>(std::stoi(envOr("LISTEN_PORT", "8080"))))
+      .setThreadNum(4);
   // The timers need the running main loop (and the DB client and S3 store, which come up with
   // it), hence a beginning advice rather than starting them here.
   drogon::app().registerBeginningAdvice([] {

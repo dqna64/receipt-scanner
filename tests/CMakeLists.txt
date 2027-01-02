@@ -13,6 +13,7 @@ add_executable(unit_tests
   match_test.cpp
   recurring_test.cpp
   browse_test.cpp
+  stats_test.cpp
   anthropic_provider_test.cpp
 )
 target_link_libraries(unit_tests PRIVATE receipt_scanner_lib Catch2::Catch2WithMain)

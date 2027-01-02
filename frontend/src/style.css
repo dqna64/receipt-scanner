@@ -8,6 +8,8 @@
   --ok: #15803d;
   --todo: #b45309;
   --bad: #b91c1c;
+  --income: #257de0;
+  --spend: #f47230;
   color-scheme: light dark;
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
@@ -22,6 +24,8 @@
     --ok: #4ade80;
     --todo: #fbbf24;
     --bad: #f87171;
+    --income: #338ced;
+    --spend: #e76624;
   }
 }
 * { box-sizing: border-box; }
@@ -105,6 +109,7 @@ input { min-width: 0; }
 .row { display: flex; gap: 0.5rem; align-items: flex-end; flex-wrap: wrap; }
 .row > label, .row > input, .row > select { flex: 1 1 8rem; }
 label.check { flex-direction: row; align-items: center; gap: 0.5rem; padding: 0.3rem 0; }
+label.check input { flex: none; }
 input.money { text-align: right; font-variant-numeric: tabular-nums; }
 /* Only in a row: inside a label, which is a column, a flex basis would set the height. */
 .row > input.money { flex: 0 1 7rem; }
@@ -151,3 +156,37 @@ button.photo { padding: 0; border: none; background: none; cursor: zoom-in; }
 .zoom-pane img { margin: auto; max-width: 100%; max-height: 100dvh; cursor: zoom-in; }
 .zoom.enlarged img { max-width: none; max-height: none; cursor: zoom-out; }
 .zoom-close { position: fixed; top: calc(0.75rem + env(safe-area-inset-top)); right: 0.75rem; }
+
+.results { transition: opacity 0.15s; }
+.results.loading { opacity: 0.5; }
+.insights p { margin: 0; }
+.tiles { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.tile { flex: 1 0 auto; display: flex; flex-direction: column; gap: 0.25rem; padding: 0.75rem; }
+.tile strong { font-size: 1.1rem; white-space: nowrap; }
+.chart { position: relative; min-width: 0; }
+.plot { overflow-x: auto; }
+.plot svg { display: block; }
+.plot text { font-size: 11px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.plot .grid { stroke: var(--line); }
+.plot .zero { stroke: var(--muted); }
+.plot path.income, .key .income, .bars .income { fill: var(--income); background: var(--income); }
+.plot path.spend, .key .spend, .bars .spend { fill: var(--spend); background: var(--spend); }
+.plot .hit { fill: transparent; }
+.plot .band { outline: none; }
+.plot .band:hover .hit, .plot .band:focus-visible .hit { fill: var(--line); fill-opacity: 0.5; }
+.legend { display: flex; gap: 1rem; }
+.key { display: flex; align-items: center; gap: 0.35rem; white-space: nowrap; }
+.key i { width: 0.7rem; height: 0.7rem; border-radius: 2px; flex: none; }
+.tooltip { position: absolute; top: 0; padding: 0.4rem 0.6rem; border: 1px solid var(--line); border-radius: 8px;
+           background: var(--card); box-shadow: 0 2px 8px rgb(0 0 0 / 0.15); font-size: 0.85rem; pointer-events: none; }
+.bars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
+.bars li { display: grid; grid-template-columns: 1fr auto; gap: 0.2rem 0.75rem; }
+.track { grid-column: 1 / -1; position: relative; height: 0.6rem; }
+.track i { position: absolute; height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; }
+.track i.negative { border-radius: 4px 0 0 4px; }
+table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+th { text-align: left; font-weight: 600; color: var(--muted); }
+th, td { padding: 0.35rem 0.5rem 0.35rem 0; border-bottom: 1px solid var(--line); }
+th.money, td.money { text-align: right; padding-right: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.card a, .warn a { color: var(--accent); }
+.card a.title { color: inherit; }

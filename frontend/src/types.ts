@@ -165,3 +165,34 @@ export interface ImageRef {
   id: number;
   created_at: string;
 }
+
+// GET /stats/monthly, /stats/combined and /stats/trend
+export interface MonthTotals {
+  currency: string;
+  month: string; // "2026-12"
+  spend_cents: number;
+  income_cents: number;
+}
+
+export interface CategoryTotal {
+  currency: string;
+  side: 'spend' | 'income';
+  category_id: number | null;
+  is_reimbursement: boolean; // without a category: money paid back that nothing says what for
+  amount_cents: number;
+}
+
+export interface PaymentMethodTotal {
+  currency: string;
+  payment_method_id: number | null;
+  debit_cents: number;
+  credit_cents: number;
+  num_receipts: number;
+}
+
+export interface TaxYear {
+  from: string;
+  to: string;
+  totals: Record<string, number>; // currency -> cents
+  receipts: { id: number; purchase_date: string; merchant: string | null; currency: string; amount_cents: number }[]; // amounts paid back are negative
+}

@@ -18,6 +18,11 @@ namespace receipt_scanner::receipts {
 //   category_id, tag_id   on at least one item
 //   payment_method_id
 //   tax_deductible     true or false
+//   currency
+//   counted            spend or income: the receipts behind an amount in Insights. from, to and
+//                      category_id then go by what Insights counts (v_category_amounts), such as a
+//                      repayment in the month and category of its purchase. category_id can also be
+//                      none (uncategorized) or reimbursement (paid back, for nothing known)
 class ReceiptFilters {
 public:
   // No filters; parse() is the only way to set any, so the ones that are set are always valid.

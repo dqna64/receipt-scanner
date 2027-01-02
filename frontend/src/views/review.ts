@@ -462,8 +462,8 @@ export function reviewView(
           ? h('p', {}, 'Another item is attributed to this one, so this one can’t be attributed to others.')
           : h('div', { class: 'stack' },
               h('p', { class: 'muted small' },
-                'Pick the items this charge, discount or payment was for. Its amount is shared across them in the ' +
-                'attributed view of spending.'),
+                'Pick the items this charge, discount or payment was for. Insights shares its amount across them, ' +
+                'in their categories and months.'),
               others && h('details', { open: paysBack || row.foreignTargets.length > 0 },
                 h('summary', {}, 'Items on other receipts'), others.element),
               h('h3', {}, 'Items on this receipt'),

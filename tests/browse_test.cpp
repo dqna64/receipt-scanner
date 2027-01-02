@@ -144,7 +144,8 @@ TEST_CASE("list: unusable filters are refused", "[browse]") {
   const std::vector<std::pair<std::string, std::string>> bad{
       {"state", "done"},      {"kind", "gift"},      {"direction", "up"}, {"source", "fax"}, {"tax_deductible", "yes"},
       {"from", "2026-02-30"}, {"to", "yesterday"},   {"category_id", "0"}, {"tag_id", "3x"},
-      {"payment_method_id", "99999999999999999999"}};
+      {"payment_method_id", "99999999999999999999"}, {"counted", "transfer"}, {"currency", "dollars"},
+      {"category_id", "none"}}; // "none" only means something with `counted`
   for (const auto &[name, value] : bad) {
     INFO(name << "=" << value);
     CHECK_THROWS_AS(filters({{name, value}}), ValidationError);

@@ -140,6 +140,72 @@ TEST_CASE("list: each filter, and several together", "[browse]") {
   }());
 }
 
+TEST_CASE("list: each receipt names the others its items are linked to", "[browse]") {
+  drogon::sync_wait([]() -> drogon::Task<> {
+    auto userId = co_await seed();
+    // The employer's payment gets two items, for the cafe's coffee and muffin: two links to one receipt.
+    // The muffin is also for the coffee, which is a link within the cafe's own receipt.
+    co_await testDb()->execSqlCoro(
+        "INSERT INTO items (receipt_id, user_id, name, amount_cents) SELECT r.id, $1, n.name, 250 "
+        "FROM receipts r, (VALUES ('coffee back'), ('muffin back')) AS n(name) WHERE r.merchant = 'employer'",
+        userId);
+    co_await testDb()->execSqlCoro(
+        "INSERT INTO item_attributions (user_id, item_id, target_item_id) SELECT $1, a.id, t.id "
+        "FROM (VALUES ('coffee back', 'Flat White'), ('muffin back', 'Muffin'), ('Muffin', 'Flat White')) "
+        "AS v(item, target) JOIN items a ON a.name = v.item JOIN items t ON t.name = v.target",
+        userId);
+    auto receipts = service();
+    auto all = co_await receipts.listReceipts(userId, 50, 0);
+    std::map<std::string, nlohmann::json> linked;
+    for (const auto &receipt : all) {
+      linked[receipt.merchant.value_or("?")] = receipt.linkedReceipts;
+    }
+    // Both receipts show the link, once, and say which way it goes.
+    REQUIRE(linked["employer"].size() == 1);
+    CHECK(linked["employer"][0]["merchant"] == "cafe");
+    CHECK(linked["employer"][0]["is_target"] == true);
+    REQUIRE(linked["cafe"].size() == 1);
+    CHECK(linked["cafe"][0]["merchant"] == "employer");
+    CHECK(linked["cafe"][0]["is_target"] == false);
+    CHECK(linked["cafe"][0]["kind"] == "income");
+    CHECK(linked["cafe"][0]["purchase_date"] == "2026-12-01");
+    CHECK(linked["cafe"][0]["total_cents"] == 500);
+    // A receipt without links has an empty list, not null.
+    CHECK(linked["chemist"] == nlohmann::json::array());
+  }());
+}
+
+TEST_CASE("list: receipts linked in both directions name each other once per direction", "[browse]") {
+  drogon::sync_wait([]() -> drogon::Task<> {
+    auto userId = co_await seed();
+    co_await testDb()->execSqlCoro(
+        "INSERT INTO items (receipt_id, user_id, name, amount_cents) SELECT r.id, $1, n.name, 250 "
+        "FROM receipts r, (VALUES ('coffee back'), ('bonus')) AS n(name) WHERE r.merchant = 'employer'",
+        userId);
+    // No item is both a source and a target, so ItemService would accept these links too.
+    co_await testDb()->execSqlCoro(
+        "INSERT INTO item_attributions (user_id, item_id, target_item_id) SELECT $1, a.id, t.id "
+        "FROM (VALUES ('coffee back', 'Flat White'), ('Muffin', 'bonus')) "
+        "AS v(item, target) JOIN items a ON a.name = v.item JOIN items t ON t.name = v.target",
+        userId);
+    auto receipts = service();
+    auto all = co_await receipts.listReceipts(userId, 50, 0);
+    std::map<std::string, nlohmann::json> linked;
+    for (const auto &receipt : all) {
+      linked[receipt.merchant.value_or("?")] = receipt.linkedReceipts;
+    }
+    const std::map<std::string, std::string> pairs{{"employer", "cafe"}, {"cafe", "employer"}};
+    for (const auto &[receipt, other] : pairs) {
+      INFO(receipt);
+      REQUIRE(linked[receipt].size() == 2);
+      CHECK(linked[receipt][0]["merchant"] == other);
+      CHECK(linked[receipt][0]["is_target"] == true); // targets come first
+      CHECK(linked[receipt][1]["merchant"] == other);
+      CHECK(linked[receipt][1]["is_target"] == false);
+    }
+  }());
+}
+
 TEST_CASE("list: unusable filters are refused", "[browse]") {
   const std::vector<std::pair<std::string, std::string>> bad{
       {"state", "done"},      {"kind", "gift"},      {"direction", "up"}, {"source", "fax"}, {"tax_deductible", "yes"},

@@ -27,6 +27,10 @@ Daily record of work done. Newest day first. Companion to `.agent_dqna64/spec.md
 
 A context-compaction continuation gets a NEW session id — the 2026-07-11 row continues the 2026-07-09 session. To resume the latest state, use the newest row.
 
+## 2027-01-02
+
+- Each History card names the transactions its items are linked to, both ways (user, 143a). `linked_receipts` comes from one subselect in the query that every receipt read shares.
+
 ## 2026-12-28
 
 - Step 14, the duplicate check, is built and reviewed (user, 69b, 71a). Matches are computed on read by the three rules in spec Dedupe. Verify scans and merges share one field comparison (FieldComparison), so a merge that contradicts a reviewed receipt shows the same diff as a verify scan. "Keep both" is not stored.

@@ -1,7 +1,7 @@
 import { api } from '../api';
 import { formatMoney, h, messageOf } from '../dom';
 import { isBusy, statusOf, TRACE } from '../status';
-import type { Receipt, ReceiptMatch } from '../types';
+import type { LinkedReceipt, Receipt, ReceiptMatch } from '../types';
 import { historyFilters, type Filters } from './history-filters';
 import { uploadAsOne } from '../upload-flow';
 
@@ -97,6 +97,14 @@ export function historyView(container: HTMLElement,
     }
   }
 
+  // "For: Pho 75 · 2026-07-24 · A$57.90" on a repayment, and "Reimbursement: Alex ..." on the dinner.
+  function linkedLine(other: LinkedReceipt): HTMLElement {
+    const relation = other.is_target ? 'For' : other.kind.charAt(0).toUpperCase() + other.kind.slice(1);
+    return h('li', {}, `${relation}: `,
+      h('a', { href: `#/receipts/${other.id}` }, other.merchant || 'Unknown'),
+      ['', other.purchase_date ?? 'no date', formatMoney(other.total_cents, other.currency)].join(' · '));
+  }
+
   function row(receipt: Receipt): HTMLLIElement {
     const status = statusOf(receipt);
     const note = h('span', { class: 'muted small', role: 'status' });
@@ -111,6 +119,8 @@ export function historyView(container: HTMLElement,
       h('div', { class: 'line muted small' },
         h('span', {}, [receipt.purchase_date, receipt.kind !== 'purchase' && receipt.kind].filter(Boolean).join(' · ')),
         h('span', { class: `badge ${status.tone}` }, status.label)),
+      receipt.linked_receipts.length > 0 &&
+        h('ul', { class: 'linked muted small' }, receipt.linked_receipts.map(linkedLine)),
       status.step >= 0 && h('ol', { class: 'trace' },
         TRACE.map((label, i) => h('li', { class: i < status.step ? 'done' : i === status.step ? 'now' : '' }, label))),
       matched.has(receipt.id) && receipt.needs_review &&

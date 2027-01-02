@@ -54,6 +54,10 @@ struct ReceiptSummary {
   // contradicts (total_cents with currency, purchase_date, merchant). Empty otherwise.
   std::optional<nlohmann::json> scanDiff;
   nlohmann::json identifiers; // [{"label", "value"}], see replaceIdentifiers
+  // [{"id", "merchant", "kind", "purchase_date", "total_cents", "currency", "is_target"}]: the other
+  // receipts whose items are linked to this one's. is_target: this receipt was for that one (a
+  // repayment's dinner); otherwise that one was for this (the dinner's repayment).
+  nlohmann::json linkedReceipts;
   std::string createdAt;
   std::string updatedAt;
 };

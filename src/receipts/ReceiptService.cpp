@@ -49,6 +49,19 @@ std::string isoUtc(const std::string &column) {
   return "to_char(" + column + " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS " + column;
 }
 
+// The receipts with an item linked to one of this receipt's items. Several links in one direction list
+// a receipt once; links in both directions list it twice. is_target describes the listed receipt: true
+// if this receipt's items point at it, false if its items point at this receipt.
+const std::string kLinkedReceipts =
+    "(SELECT COALESCE(json_agg(json_build_object('id', o.id, 'merchant', COALESCE(o.merchant, o.store_name_raw), "
+    "'kind', o.kind, 'purchase_date', o.purchase_date, 'total_cents', o.total_cents, 'currency', o.currency, "
+    "'is_target', l.is_target) ORDER BY l.is_target DESC, o.purchase_date, o.id), '[]') FROM ("
+    "SELECT target.receipt_id, true AS is_target FROM items own JOIN item_attributions a ON a.item_id = own.id "
+    "JOIN items target ON target.id = a.target_item_id WHERE own.receipt_id = v_receipt_state.id "
+    "UNION SELECT source.receipt_id, false FROM items own JOIN item_attributions a ON a.target_item_id = own.id "
+    "JOIN items source ON source.id = a.item_id WHERE own.receipt_id = v_receipt_state.id) l "
+    "JOIN receipts o ON o.id = l.receipt_id WHERE o.id <> v_receipt_state.id)::text AS linked_receipts";
+
 // Reads through v_receipt_state for needs_review/is_confirmed. NUMERIC fx_rate_to_aud as float8.
 const std::string &receiptSelect() {
   static const std::string sql =
@@ -59,6 +72,7 @@ const std::string &receiptSelect() {
       "CASE WHEN needs_review THEN raw_ocr_json->'scan_diff' END::text AS scan_diff, "
       "(SELECT COALESCE(json_agg(json_build_object('label', i.label, 'value', i.value) ORDER BY i.label, i.value), '[]') "
       "FROM receipt_identifiers i WHERE i.receipt_id = v_receipt_state.id)::text AS identifiers, " +
+      kLinkedReceipts + ", " +
       isoUtc("created_at") +
       ", " + isoUtc("updated_at") + " FROM v_receipt_state";
   return sql;
@@ -92,6 +106,7 @@ ReceiptSummary rowToSummary(const drogon::orm::Row &row) {
       row["is_confirmed"].as<bool>(),
       std::move(scanDiff),
       nlohmann::json::parse(row["identifiers"].as<std::string>()),
+      nlohmann::json::parse(row["linked_receipts"].as<std::string>()),
       row["created_at"].as<std::string>(),
       row["updated_at"].as<std::string>(),
   };

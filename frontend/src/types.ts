@@ -26,8 +26,20 @@ export interface Receipt {
   is_confirmed: boolean;
   scan_diff: ScanDiff | null;
   identifiers: Identifier[];
+  linked_receipts: LinkedReceipt[];
   created_at: string;
   updated_at: string;
+}
+
+// Another transaction with an item linked to one of this one's.
+export interface LinkedReceipt {
+  id: number;
+  merchant: string | null;
+  kind: Kind;
+  purchase_date: string | null;
+  total_cents: number;
+  currency: string;
+  is_target: boolean; // this one was for that one, such as a repayment for a dinner; else the reverse
 }
 
 // A printed number that identifies the transaction (invoice, receipt, order no.), and its label.

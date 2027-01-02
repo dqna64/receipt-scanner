@@ -70,6 +70,8 @@ button.big { flex: 1; padding: 1.25rem 1rem; font-size: 1.05rem; }
 .receipts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
 .receipt { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 0.75rem;
            display: flex; flex-direction: column; gap: 0.35rem; }
+.linked { list-style: none; margin: 0; padding: 0; }
+.linked a { color: var(--accent); }
 .receipt.new { border-color: var(--accent); }
 .line { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
 .amount { font-variant-numeric: tabular-nums; }

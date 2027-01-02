@@ -357,8 +357,11 @@ export function reviewView(
       if (cents !== row.saved.amount_cents) {
         return { label: `Modified, was ${formatMoney(row.saved.amount_cents, receipt.currency)}`, tone: 'todo' };
       }
-      const same = Object.keys(itemChanges(row)).length === 0 &&
-        targetIds(row) === JSON.stringify(row.saved.target_item_ids);
+      let same = false; // a quantity that can't be read is a change too; saving reports it
+      try {
+        same = Object.keys(itemChanges(row)).length === 0 &&
+          targetIds(row) === JSON.stringify(row.saved.target_item_ids);
+      } catch { /* not the same */ }
       return same ? null : { label: 'Modified', tone: 'todo' };
     }
 
@@ -399,6 +402,9 @@ export function reviewView(
       const name = input(row.name, (v) => (row.name = v), { placeholder: 'Item', 'aria-label': 'Item name' });
       const amount = input(row.amount, (v) => (row.amount = v),
         { inputmode: 'decimal', class: 'money', 'aria-label': 'Amount' });
+      // The amount stays what was charged: a changed quantity doesn't change it.
+      const quantity = input(row.quantity, (v) => (row.quantity = v),
+        { inputmode: 'decimal', class: 'quantity', placeholder: 'Qty', 'aria-label': 'Quantity' });
       const category = select(categoryOptions(row), row.categoryId, (v) => (row.categoryId = v));
       category.setAttribute('aria-label', 'Category');
       const tags = ref.tags.length > 0 && h('details', {},
@@ -412,7 +418,7 @@ export function reviewView(
         }));
       const li = h('li', { class: 'item' },
         marker,
-        h('div', { class: 'row' }, name, amount),
+        h('div', { class: 'row' }, quantity, h('span', { class: 'muted', 'aria-hidden': 'true' }, '×'), name, amount),
         h('div', { class: 'row' },
           category,
           h('button', { class: 'link', type: 'button', onclick: () => pickTargets(row) }, 'For…'),
@@ -521,6 +527,17 @@ export function reviewView(
       return cents;
     }
 
+    // null for an empty field: most receipts don't print a quantity.
+    function quantityOf(row: DraftItem): number | null {
+      const text = row.quantity.trim();
+      if (text === '') return null;
+      const quantity = Number(text);
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        throw new Error(`The quantity of “${row.name || 'an item'}” is not a number above 0: “${text}”.`);
+      }
+      return quantity;
+    }
+
     function receiptChanges(): Record<string, unknown> {
       const changes: Record<string, unknown> = {};
       const set = (key: string, value: unknown, was: unknown): void => { if (value !== was) changes[key] = value; };
@@ -544,11 +561,10 @@ export function reviewView(
     }
 
     function itemChanges(row: DraftItem): Record<string, unknown> {
-      const quantity = row.quantity.trim() === '' ? null : Number(row.quantity);
       const next: Record<string, unknown> = {
         name: row.name.trim() || null,
         amount_cents: amountOf(row.amount, `The amount of “${row.name || 'an item'}”`),
-        quantity: quantity !== null && Number.isFinite(quantity) ? quantity : null,
+        quantity: quantityOf(row),
         category_id: row.categoryId,
         tag_ids: [...row.tagIds].sort((a, b) => a - b),
       };

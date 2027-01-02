@@ -37,6 +37,7 @@ Near-term actionable items only — the full step sequence is below.
 - [x] Step 15: recurring transactions — done 2026-12-28 (reviewed): /recurring CRUD (RecurringService, RecurrenceSchedule), the scheduled job that creates due receipts, the weekly review digest (sends nothing until the Discord notifier in Step 18), and the Recurring page; 105/105.
 - [x] Step 16: browse, search and quick-add — done 2027-01-01 (reviewed): filters shared by GET /receipts and GET /search (ReceiptFilters, SearchProvider), the quick-add form with recent merchants, and in-place photo zoom; 111/111. Followed by payment methods in Settings, with a default per user (reviewed 2027-01-01); 112/112.
 - [x] Step 17: Insights and CSV export — done 2027-01-02 (reviewed): /stats/monthly, combined, categories, trend, payment-methods and tax (StatsService over v_category_amounts and v_tax_deductible_amounts), receipts.csv and items.csv, the Insights page, and History lists opened from its category bars; 119/119.
+- [x] Show each item's quantity on the review screen as an input field — done 2027-01-02 (reviewed). Changing it never changes the amount, which is what was charged. Sample receipt: `IMG_8308.heic` in sample-receipts/ (one line, quantity 2 at $2.95, $5.90); scanned correctly. The unit price is scanned and stored but not shown.
 
 ## Working agreement
 

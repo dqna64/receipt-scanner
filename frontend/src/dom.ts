@@ -30,6 +30,9 @@ function appendChildren(el: HTMLElement, children: Child[]): void {
   }
 }
 
+// The first letter in upper case, for a kind at the start of a line.
+export const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
 // Amounts are integer cents, 1/100 of the main unit for every currency (spec Money).
 export function formatMoney(cents: number, currency: string): string {
   try {

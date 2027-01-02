@@ -11,7 +11,7 @@ import { reviewView } from './views/review';
 import { settingsView } from './views/settings';
 import { uploadView } from './views/upload';
 
-// Hash router: #/upload, #/add, #/history[?<filters>], #/review, #/receipts/:id[?suggest=:id], #/recurring, #/recurring/new[?from=:id], #/recurring/:id, #/insights[?<choices>], #/settings, #/login. Each view
+// Hash router: #/upload, #/add, #/history[?<filters>], #/review, #/receipts/:id[?suggest=:id | ?item=:id], #/recurring, #/recurring/new[?from=:id], #/recurring/:id, #/insights[?<choices>], #/settings, #/login. Each view
 // renders into #app and may return a cleanup function (views that poll stop).
 type Cleanup = () => void;
 
@@ -47,12 +47,12 @@ async function reviewNext(): Promise<void> {
 }
 
 function receiptRoute(path: string): (() => Cleanup) | null {
-  const match = /^\/receipts\/(\d+)(?:\?suggest=(\d+))?$/.exec(path);
+  const match = /^\/receipts\/(\d+)(?:\?(suggest|item)=(\d+))?$/.exec(path);
   if (!match) return null;
   const id = Number(match[1]);
-  const suggest = match[2] === undefined ? undefined : Number(match[2]);
+  const option = match[2] ? { [match[2]]: Number(match[3]) } : {}; // ?suggest or ?item
   return () => reviewView(app, {
-    id, suggest, onReviewed: reviewNext, onDeleted: () => go('/review'), onMerged: (left) => go(`/receipts/${left}`),
+    id, ...option, onReviewed: reviewNext, onDeleted: () => go('/review'), onMerged: (left) => go(`/receipts/${left}`),
   });
 }
 

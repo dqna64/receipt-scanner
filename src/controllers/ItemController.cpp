@@ -14,21 +14,27 @@ using http::jsonResponse;
 using http::nullable;
 using receipts::Item;
 using receipts::ItemService;
+using receipts::LinkedItem;
 
-nlohmann::json toJson(const Item &item) {
-  nlohmann::json targets = nlohmann::json::array();
-  for (const auto &target : item.targets) {
-    targets.push_back({
-        {"id", target.id},
-        {"receipt_id", target.receiptId},
-        {"name", nullable(target.name)},
-        {"amount_cents", target.amountCents},
-        {"category_id", nullable(target.categoryId)},
-        {"merchant", nullable(target.merchant)},
-        {"purchase_date", nullable(target.purchaseDate)},
-        {"currency", target.currency},
+nlohmann::json toJson(const std::vector<LinkedItem> &linked) {
+  nlohmann::json arr = nlohmann::json::array();
+  for (const auto &other : linked) {
+    arr.push_back({
+        {"id", other.id},
+        {"receipt_id", other.receiptId},
+        {"name", nullable(other.name)},
+        {"amount_cents", other.amountCents},
+        {"category_id", nullable(other.categoryId)},
+        {"merchant", nullable(other.merchant)},
+        {"purchase_date", nullable(other.purchaseDate)},
+        {"currency", other.currency},
+        {"kind", other.kind},
     });
   }
+  return arr;
+}
+
+nlohmann::json toJson(const Item &item) {
   return nlohmann::json{
       {"id", item.id},
       {"receipt_id", item.receiptId},
@@ -39,7 +45,8 @@ nlohmann::json toJson(const Item &item) {
       {"category_id", nullable(item.categoryId)},
       {"tag_ids", item.tagIds},
       {"target_item_ids", item.targetItemIds},
-      {"targets", std::move(targets)},
+      {"targets", toJson(item.targets)},
+      {"targeted_by", toJson(item.targetedBy)},
   };
 }
 

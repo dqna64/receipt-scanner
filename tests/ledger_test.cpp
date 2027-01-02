@@ -738,6 +738,26 @@ TEST_CASE("items: attribution targets and their rules", "[ledger]") {
     CHECK(tipRow->targets[0].purchaseDate == "2026-10-01");
     CHECK(tipRow->targets[0].currency == "AUD");
 
+    // The link reads the other way too: a target names the items that are for it, whether they are on
+    // another receipt (the tip) or on its own (the surcharge, which is for both dishes).
+    auto targetItems = co_await items.list(userId, unreviewed);
+    REQUIRE(targetItems.size() == 1);
+    REQUIRE(targetItems[0].targetedBy.size() == 1);
+    CHECK(targetItems[0].targets.empty());
+    CHECK(targetItems[0].targetedBy[0].id == tip.id);
+    CHECK(targetItems[0].targetedBy[0].receiptId == receiptId);
+    CHECK(targetItems[0].targetedBy[0].amountCents == 200);
+    CHECK(targetItems[0].targetedBy[0].kind == "purchase");
+    for (size_t dish : {0, 1}) {
+      REQUIRE(described[dish].targetedBy.size() == 1);
+      CHECK(described[dish].targetedBy[0].id == surcharge.id);
+    }
+    CHECK(tipRow->targetedBy.empty());
+    // An edit returns the links both ways as well, since the review screen keeps what a save returns.
+    auto renamedPho = co_await items.update(userId, receiptId, pho, body(R"({"name": "pho tai"})"));
+    REQUIRE(renamedPho.targetedBy.size() == 1);
+    CHECK(renamedPho.targetedBy[0].id == surcharge.id);
+
     // Deleting a target drops just that link; an empty list clears the rest.
     co_await items.remove(userId, receiptId, rolls);
     auto afterDelete = co_await items.list(userId, receiptId);

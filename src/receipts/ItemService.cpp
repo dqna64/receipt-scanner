@@ -15,7 +15,7 @@ using namespace row_values;
 constexpr const char *kItemColumns =
     "id, receipt_id, name, quantity::float8 AS quantity, unit_price_cents, amount_cents, category_id";
 
-// A row selected with kItemColumns -> Item, tags and targets not yet filled in.
+// A row selected with kItemColumns -> Item, tags and links not yet filled in.
 Item rowToItem(const drogon::orm::Row &row) {
   return Item{
       row["id"].as<int64_t>(),
@@ -25,6 +25,7 @@ Item rowToItem(const drogon::orm::Row &row) {
       optInt(row, "unit_price_cents"),
       row["amount_cents"].as<int64_t>(),
       optInt(row, "category_id"),
+      {},
       {},
       {},
       {},
@@ -72,18 +73,23 @@ drogon::Task<std::vector<int64_t>> targetIdsFor(drogon::orm::DbClientPtr db, int
   co_return ids;
 }
 
-// The attribution links matching `where` (on a = the link, i = the attributed item), one row per
-// target; addTarget() reads a row.
-std::string targetSelect(const std::string &where) {
-  return "SELECT a.item_id, t.id, t.receipt_id, t.name, t.amount_cents, t.category_id, "
-         "COALESCE(r.merchant, r.store_name_raw) AS merchant, r.purchase_date::text AS purchase_date, r.currency "
-         "FROM item_attributions a JOIN items i ON i.id = a.item_id JOIN items t ON t.id = a.target_item_id "
-         "JOIN receipts r ON r.id = t.receipt_id WHERE " +
-         where + " ORDER BY a.item_id, t.id";
+// The links of the items matching `where` (on own = the item), one row per link and item: both the
+// items that own is attributed to (is_target) and those attributed to it. addLink() reads a row.
+std::string linkSelect(const std::string &where) {
+  return "SELECT l.own_id, l.is_target, o.id, o.receipt_id, o.name, o.amount_cents, o.category_id, "
+         "COALESCE(r.merchant, r.store_name_raw) AS merchant, r.purchase_date::text AS purchase_date, r.currency, "
+         "r.kind FROM ("
+         "SELECT own.id AS own_id, a.target_item_id AS other_id, true AS is_target "
+         "FROM items own JOIN item_attributions a ON a.item_id = own.id WHERE " +
+         where +
+         " UNION ALL SELECT own.id, a.item_id, false "
+         "FROM items own JOIN item_attributions a ON a.target_item_id = own.id WHERE " +
+         where +
+         ") l JOIN items o ON o.id = l.other_id JOIN receipts r ON r.id = o.receipt_id ORDER BY l.own_id, o.id";
 }
 
-void addTarget(Item &item, const drogon::orm::Row &row) {
-  item.targets.push_back(ItemTarget{
+void addLink(Item &item, const drogon::orm::Row &row) {
+  LinkedItem other{
       row["id"].as<int64_t>(),
       row["receipt_id"].as<int64_t>(),
       optString(row, "name"),
@@ -92,18 +98,24 @@ void addTarget(Item &item, const drogon::orm::Row &row) {
       optString(row, "merchant"),
       optString(row, "purchase_date"),
       row["currency"].as<std::string>(),
-  });
-  item.targetItemIds.push_back(item.targets.back().id);
+      row["kind"].as<std::string>(),
+  };
+  if (row["is_target"].as<bool>()) {
+    item.targetItemIds.push_back(other.id);
+    item.targets.push_back(std::move(other));
+  } else {
+    item.targetedBy.push_back(std::move(other));
+  }
 }
 
-// Reads an item back with its tags and targets -- the response body of create/update.
+// Reads an item back with its tags and links -- the response body of create/update.
 drogon::Task<Item> fetchItem(drogon::orm::DbClientPtr db, int64_t itemId) {
   auto result = co_await db->execSqlCoro(std::string("SELECT ") + kItemColumns + " FROM items WHERE id = $1", itemId);
   auto item = rowToItem(result[0]);
   item.tagIds = co_await tagIdsFor(db, itemId);
-  auto targetRows = co_await db->execSqlCoro(targetSelect("a.item_id = $1"), itemId);
-  for (const auto &row : targetRows) {
-    addTarget(item, row);
+  auto linkRows = co_await db->execSqlCoro(linkSelect("own.id = $1"), itemId);
+  for (const auto &row : linkRows) {
+    addLink(item, row);
   }
   co_return item;
 }
@@ -235,7 +247,7 @@ drogon::Task<std::vector<Item>> ItemService::list(int64_t userId, int64_t receip
   for (const auto &row : tagRows) {
     tagsByItem[row["item_id"].as<int64_t>()].push_back(row["tag_id"].as<int64_t>());
   }
-  auto targetRows = co_await db_->execSqlCoro(targetSelect("i.receipt_id = $1"), receiptId);
+  auto linkRows = co_await db_->execSqlCoro(linkSelect("own.receipt_id = $1"), receiptId);
 
   std::vector<Item> items;
   std::map<int64_t, size_t> indexById;
@@ -246,10 +258,10 @@ drogon::Task<std::vector<Item>> ItemService::list(int64_t userId, int64_t receip
     indexById[item.id] = items.size();
     items.push_back(std::move(item));
   }
-  for (const auto &row : targetRows) {
+  for (const auto &row : linkRows) {
     // An item added between the queries has links here but isn't in the list.
-    if (auto found = indexById.find(row["item_id"].as<int64_t>()); found != indexById.end()) {
-      addTarget(items[found->second], row);
+    if (auto found = indexById.find(row["own_id"].as<int64_t>()); found != indexById.end()) {
+      addLink(items[found->second], row);
     }
   }
   co_return items;

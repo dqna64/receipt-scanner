@@ -15,8 +15,8 @@
 
 namespace receipt_scanner::receipts {
 
-// An item that another item is attributed to, with enough of its receipt to name it to the user.
-struct ItemTarget {
+// The item at the other end of an attribution link, with enough of its receipt to name it to the user.
+struct LinkedItem {
   int64_t id;
   int64_t receiptId;
   std::optional<std::string> name;
@@ -25,6 +25,7 @@ struct ItemTarget {
   std::optional<std::string> merchant; // the receipt's merchant, else its raw store name
   std::optional<std::string> purchaseDate;
   std::string currency;
+  std::string kind; // the receipt's
 };
 
 struct Item {
@@ -37,7 +38,8 @@ struct Item {
   std::optional<int64_t> categoryId;
   std::vector<int64_t> tagIds;
   std::vector<int64_t> targetItemIds; // ascending
-  std::vector<ItemTarget> targets;    // the same items, in the same order
+  std::vector<LinkedItem> targets;    // the same items, in the same order
+  std::vector<LinkedItem> targetedBy; // the items attributed to this one, by id
 };
 
 // Every method resolves the receipt under userId first (missing or not-owned ->

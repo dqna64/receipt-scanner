@@ -1,10 +1,10 @@
 import { api } from '../api';
 import { formatMoney, h, messageOf } from '../dom';
-import type { Item, ItemTarget, Receipt } from '../types';
+import type { Item, LinkedItem, Receipt } from '../types';
 
 const PAGE = 100;
 
-export function describeTarget(target: ItemTarget): string {
+export function describeTarget(target: LinkedItem): string {
   const from = [target.merchant, target.purchase_date].filter(Boolean).join(', ');
   return `${target.name || 'Unnamed'} (${from || 'another receipt'})`;
 }
@@ -17,8 +17,8 @@ const nameOf = (receipt: Receipt): string => receipt.merchant || receipt.store_n
 // the server refuses a link between two currencies. chosen() returns the current picks.
 export function otherReceiptsPicker(
   { receiptId, merchant, currency, initial }:
-    { receiptId: number; merchant: string; currency: string; initial: ItemTarget[] },
-): { element: HTMLElement; chosen: () => ItemTarget[] } {
+    { receiptId: number; merchant: string; currency: string; initial: LinkedItem[] },
+): { element: HTMLElement; chosen: () => LinkedItem[] } {
   const picked = new Map(initial.map((target) => [target.id, target]));
   const boxes = new Map<number, HTMLInputElement>();
   const entries: { receipt: Receipt; el: HTMLElement }[] = [];
@@ -39,7 +39,7 @@ export function otherReceiptsPicker(
                     onclick: () => { set(target, false); } }, 'Remove'))));
   }
 
-  function set(target: ItemTarget, on: boolean): void {
+  function set(target: LinkedItem, on: boolean): void {
     if (on) picked.set(target.id, target);
     else picked.delete(target.id);
     const box = boxes.get(target.id);
@@ -75,10 +75,10 @@ export function otherReceiptsPicker(
       try {
         const targets = (await api<Item[]>(`/receipts/${receipt.id}/items`))
           .filter((item) => item.amount_cents > 0 && !item.targets.length)
-          .map((item): ItemTarget => ({
+          .map((item): LinkedItem => ({
             id: item.id, receipt_id: receipt.id, name: item.name, amount_cents: item.amount_cents,
             category_id: item.category_id, merchant: receipt.merchant ?? receipt.store_name_raw,
-            purchase_date: receipt.purchase_date, currency: receipt.currency,
+            purchase_date: receipt.purchase_date, currency: receipt.currency, kind: receipt.kind,
           }));
         items.replaceChildren(
           ...targets.map((target) => {

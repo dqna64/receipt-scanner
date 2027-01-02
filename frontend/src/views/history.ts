@@ -1,5 +1,5 @@
 import { api } from '../api';
-import { formatMoney, h, messageOf } from '../dom';
+import { capitalized, formatMoney, h, messageOf } from '../dom';
 import { isBusy, statusOf, TRACE } from '../status';
 import type { LinkedReceipt, Receipt, ReceiptMatch } from '../types';
 import { historyFilters, type Filters } from './history-filters';
@@ -99,7 +99,7 @@ export function historyView(container: HTMLElement,
 
   // "For: Pho 75 · 2026-07-24 · A$57.90" on a repayment, and "Reimbursement: Alex ..." on the dinner.
   function linkedLine(other: LinkedReceipt): HTMLElement {
-    const relation = other.is_target ? 'For' : other.kind.charAt(0).toUpperCase() + other.kind.slice(1);
+    const relation = other.is_target ? 'For' : capitalized(other.kind);
     return h('li', {}, `${relation}: `,
       h('a', { href: `#/receipts/${other.id}` }, other.merchant || 'Unknown'),
       ['', other.purchase_date ?? 'no date', formatMoney(other.total_cents, other.currency)].join(' · '));

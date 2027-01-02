@@ -30,6 +30,7 @@ A context-compaction continuation gets a NEW session id — the 2026-07-11 row c
 ## 2027-01-02
 
 - Each History card names the transactions its items are linked to, both ways (user, 143a). `linked_receipts` comes from one subselect in the query that every receipt read shares.
+- The review screen shows the same links per item: a target lists the items that are for it, as read-only links (user, 144b). `?item=` on a receipt's address scrolls to that item.
 
 ## 2026-12-28
 

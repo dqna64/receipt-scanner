@@ -1,9 +1,9 @@
 import { api } from '../api';
-import { centsText, formatMoney, h, messageOf, parseCents } from '../dom';
+import { capitalized, centsText, formatMoney, h, messageOf, parseCents } from '../dom';
 import { loadRefData, type RefData } from '../refdata';
 import { isBusy, statusOf } from '../status';
 import { dropGuard, guardChanges, mayDiscard } from '../unsaved';
-import type { Identifier, ImageRef, Item, ItemTarget, Kind, KindRules, Receipt, ScannedItem } from '../types';
+import type { Identifier, ImageRef, Item, LinkedItem, Kind, KindRules, Receipt, ScannedItem } from '../types';
 import { openZoom } from './zoom';
 import { uploadAsOne } from '../upload-flow';
 import { matchPanel } from './match-panel';
@@ -22,7 +22,7 @@ interface DraftItem {
   categoryId: number | null;
   tagIds: number[];
   targetKeys: number[]; // targets on this receipt, by row key
-  foreignTargets: ItemTarget[]; // targets on other receipts
+  foreignTargets: LinkedItem[]; // targets on other receipts
   deleted: boolean;
 }
 
@@ -40,18 +40,26 @@ interface ReceiptDraft {
   identifiers: Identifier[];
 }
 
+// Scrolls to an item's row and marks it.
+function showItem(row: Element | null | undefined): void {
+  row?.parentElement?.querySelector('.shown')?.classList.remove('shown');
+  row?.classList.add('shown');
+  row?.scrollIntoView({ block: 'center' });
+}
+
 // The review screen for one receipt (spec Review): its photos beside its fields and items, with
 // item categories, tags and attribution targets, a warning when the items don't add up to the
 // total, and save / mark reviewed / delete. While the receipt is being scanned it shows the photos
 // and polls. onReviewed runs after "mark reviewed"; onDeleted after a delete. Returns a cleanup
 // function that stops polling. It lists receipts that may be the same transaction until this one is
-// reviewed; `suggest` lists that receipt too, whatever the state. onMerged gets the id of the receipt
-// that is left when that isn't this one.
+// reviewed; `suggest` lists that receipt too, whatever the state. `item` is the item to
+// scroll to. onMerged gets the id of the receipt that is left when that isn't this one.
 export function reviewView(
   container: HTMLElement,
-  { id, suggest, onReviewed, onDeleted, onMerged }: {
+  { id, suggest, item, onReviewed, onDeleted, onMerged }: {
     id: number;
     suggest?: number;
+    item?: number;
     onReviewed: () => void;
     onDeleted: () => void;
     onMerged: (id: number) => void;
@@ -83,6 +91,8 @@ export function reviewView(
         return;
       }
       body.replaceChildren(editor(receipt, items, images, ref));
+      if (item !== undefined) showItem(body.querySelector(`[data-item="${item}"]`));
+      item = undefined; // only on arrival, not when a save reloads the form
     } catch (e) {
       error.textContent = messageOf(e);
     }
@@ -381,14 +391,32 @@ export function reviewView(
       return [[null, 'Uncategorized'], ...fitting.map((c): [number, string] => [c.id, c.name])];
     }
 
-    // "For: ..." with each item on another receipt linking to that receipt, in a new tab so that
-    // unsaved edits here survive.
+    // Opens the other receipt at that item, in a new tab so that unsaved edits here survive.
+    const linkTo = (other: LinkedItem): HTMLElement =>
+      h('a', { href: `#/receipts/${other.receipt_id}?item=${other.id}`, target: '_blank' }, describeTarget(other));
+
+    const linkToRow = (other: DraftItem): HTMLElement =>
+      h('button', { type: 'button', class: 'link inline', onclick: () => showItem(itemList.children[rows.indexOf(other)]) },
+        other.name || 'an item');
+
+    const commaSeparated = (parts: HTMLElement[]): (string | HTMLElement)[] =>
+      parts.flatMap((part, i) => (i ? [', ', part] : [part]));
+
     function targetLabel(row: DraftItem): HTMLElement | false {
-      const names: (string | HTMLElement)[] = liveTargets(row).map((other) => other.name || 'an item');
-      names.push(...row.foreignTargets.map((target) =>
-        h('a', { href: `#/receipts/${target.receipt_id}`, target: '_blank' }, describeTarget(target))));
-      return names.length > 0 &&
-        h('p', { class: 'muted small' }, 'For: ', ...names.flatMap((name, i) => (i ? [', ', name] : [name])));
+      const links = [...liveTargets(row).map(linkToRow), ...row.foreignTargets.map(linkTo)];
+      return links.length > 0 && h('p', { class: 'muted small' }, 'For: ', commaSeparated(links));
+    }
+
+    // The reverse of targetLabel, read-only: the items that are for this one. A link is edited on the
+    // item that is for the other.
+    function targetedByLabels(row: DraftItem): HTMLElement[] {
+      const here = live().filter((other) => other.targetKeys.includes(row.key));
+      const elsewhere = (row.saved?.targeted_by ?? []).filter((other) => other.receipt_id !== id);
+      return [
+        ...(here.length ? [h('p', { class: 'muted small' }, 'Linked from: ', commaSeparated(here.map(linkToRow)))] : []),
+        ...elsewhere.map((other) => h('p', { class: 'muted small' }, `${capitalized(other.kind)}: `, linkTo(other),
+          ` · ${formatMoney(other.amount_cents, other.currency)}`)),
+      ];
     }
 
     function itemRow(row: DraftItem): HTMLLIElement {
@@ -418,7 +446,7 @@ export function reviewView(
           });
           return h('label', { class: 'check' }, box, tag.name);
         }));
-      const li = h('li', { class: 'item' },
+      const li = h('li', { class: 'item', 'data-item': row.saved?.id },
         marker,
         h('div', { class: 'row' }, quantity, h('span', { class: 'muted', 'aria-hidden': 'true' }, '×'), name, amount),
         h('div', { class: 'row' },
@@ -427,6 +455,7 @@ export function reviewView(
           h('button', { class: 'link danger', type: 'button', 'aria-label': 'Remove item', onclick: () => removeRow(row) },
             'Remove')),
         targetLabel(row),
+        targetedByLabels(row),
         tags);
       for (const event of ['input', 'change']) li.addEventListener(event, () => renderMarker(row, marker));
       return li;
@@ -497,7 +526,7 @@ export function reviewView(
 
     // The category that all the targets have, if it fits this receipt's kind. Money paid back then
     // nets against what it was spent on, in the breakdown by each item's own category too.
-    function sharedCategory(targets: ItemTarget[]): number | null {
+    function sharedCategory(targets: LinkedItem[]): number | null {
       const ids = new Set(targets.map((target) => target.category_id));
       const [only] = ids;
       const category = ids.size === 1 ? ref.categories.find((c) => c.id === only) : undefined;

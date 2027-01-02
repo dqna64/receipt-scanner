@@ -6,7 +6,7 @@ import { loadRefData, type RefData } from '../refdata';
 import type { CategoryTotal, MonthTotals, PaymentMethodTotal, RecentMerchant, TaxYear } from '../types';
 
 // Where the money went (spec Insights). Only reviewed transactions count, and one currency is shown
-// at a time; "all in AUD" converts at the rates the user typed in, for the totals only.
+// at a time; the option for all of them converts at the rates the user typed in, for the totals only.
 const ALL_IN_AUD = 'all';
 
 interface Choices {
@@ -119,7 +119,7 @@ export function insightsView(container: HTMLElement, query: string): void {
       choices.period === 'custom' ? date('from', 'From') : '',
       choices.period === 'custom' ? date('to', 'To') : '',
       currencies.length > 1 || currency === ALL_IN_AUD
-        ? select('Currency', [...currencies.map((c): [string, string] => [c, c]), [ALL_IN_AUD, 'All in AUD (approximate)']],
+        ? select('Currency', [...currencies.map((c): [string, string] => [c, c]), [ALL_IN_AUD, 'All currencies, converted to AUD']],
           currency, (value) => choose({ currency: value }))
         : '');
   }

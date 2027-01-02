@@ -39,6 +39,7 @@ A context-compaction continuation gets a NEW session id — the 2026-07-11 row c
 - Step 16, browse, search and quick-add, is built. The filters are one JSON parameter to one fixed SQL condition (ReceiptFilters), shared by the list and the search, because Drogon binds a fixed number of parameters.
 - Step 17, Insights and CSV export, is built. The category rules are one SQL view, v_category_amounts, so the breakdown and the trend can't disagree. There is one way of counting (an item linked to others counts with them); a checkbox for a second way was built and removed, because every number then had two correct values. The category bars open a History list that reads the same view. The tax rules are a view too, v_tax_deductible_amounts, shared by the page and the CSV. Charts are hand-drawn SVG; GSAP wasn't needed. LISTEN_ADDRESS and LISTEN_PORT set where the server listens, so that a second server can run on a scratch database.
 - The review screen shows each item's quantity. Changing it never changes the amount.
+- The recurring form is a screen of its own, and leaving it or the review screen with unsaved changes asks first (unsaved.ts). Each history entry carries its position, so that staying can undo Back and Forward alike.
 
 ## 2026-12-27
 

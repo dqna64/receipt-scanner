@@ -2,6 +2,7 @@ import { api } from '../api';
 import { centsText, formatMoney, h, messageOf, parseCents, todayInSydney } from '../dom';
 import { loadRefData, type RefData } from '../refdata';
 import type { Kind, Receipt, Recurring } from '../types';
+import { dropGuard, formSnapshot, guardChanges } from '../unsaved';
 
 type Unit = Recurring['interval_unit'];
 type Ending = 'never' | 'date' | 'count';
@@ -36,16 +37,15 @@ function datesDue(first: string, n: number, unit: Unit, endDate: string | null, 
   return dates;
 }
 
-// Recurring transactions (spec Recurring): the list, with pause, resume and edit, and the form that
-// adds or changes one. `from` opens the form filled in from that receipt. When one comes due, the
-// server puts a receipt in the review queue.
-export function recurringView(container: HTMLElement, { from }: { from?: number }): void {
+// Recurring transactions (spec Recurring): the list, with pause and resume. Adding and editing have
+// their own screen, recurringFormView. When one comes due, the server puts a receipt in the review
+// queue.
+export function recurringView(container: HTMLElement): void {
   const error = h('p', { class: 'error', role: 'alert' });
   const list = h('ul', { class: 'receipts' }, h('li', { class: 'muted' }, 'Loading…'));
-  const formSlot = h('div', {});
-  const add = h('button', { class: 'primary', onclick: () => openForm(null, null) }, 'Add');
+  const add = h('button', { class: 'primary', onclick: () => (location.hash = '/recurring/new') }, 'Add');
   container.replaceChildren(h('section', { class: 'stack' },
-    h('div', { class: 'line' }, h('h1', {}, 'Recurring'), add), error, formSlot, list));
+    h('div', { class: 'line' }, h('h1', {}, 'Recurring'), add), error, list));
 
   const show = (e: unknown): void => { error.textContent = messageOf(e); };
 
@@ -80,25 +80,48 @@ export function recurringView(container: HTMLElement, { from }: { from?: number 
           ? h('a', { class: 'small', href: `#/receipts/${r.purchase_receipt_id}` }, 'What it pays off') : h('span', {}),
         h('span', {},
           !r.finished && h('button', { class: 'link', onclick: () => setActive(!r.active) }, r.active ? 'Pause' : 'Resume'),
-          h('button', { class: 'link', onclick: () => openForm(r, null) }, 'Edit'))));
-  }
-
-  function openForm(recurring: Recurring | null, receipt: Receipt | null): void {
-    error.textContent = '';
-    add.hidden = true;
-    const close = (): void => { formSlot.replaceChildren(); add.hidden = false; };
-    loadRefData().then((ref) => {
-      formSlot.replaceChildren(recurringForm({ recurring, receipt, ref, onClose: close, onSaved: async () => {
-        close();
-        await load();
-      } }));
-      formSlot.querySelector('input')?.focus();
-      formSlot.scrollIntoView({ block: 'nearest' });
-    }).catch((e) => { add.hidden = false; show(e); });
+          h('button', { class: 'link', onclick: () => (location.hash = `/recurring/${r.id}`) }, 'Edit'))));
   }
 
   load().catch(show);
-  if (from !== undefined) api<Receipt>(`/receipts/${from}`).then((receipt) => openForm(null, receipt)).catch(show);
+}
+
+// The screen that changes recurring transaction `id`, or adds one, filled in from receipt `from` if
+// that is given.
+export function recurringFormView(container: HTMLElement, { id, from, onDone }: {
+  id?: number | undefined;
+  from?: number | undefined;
+  onDone: () => void;
+}): () => void {
+  let stopped = false;
+  const slot = h('div', {}, h('p', { class: 'muted' }, 'Loading…'));
+  container.replaceChildren(h('section', { class: 'stack' },
+    h('a', { href: '#/recurring', class: 'small' }, 'Back to recurring'), slot));
+
+  async function open(): Promise<void> {
+    const [ref, all, receipt] = await Promise.all([
+      loadRefData(),
+      id === undefined ? [] : api<Recurring[]>('/recurring'),
+      from === undefined ? null : api<Receipt>(`/receipts/${from}`),
+    ]);
+    if (stopped) return;
+    const recurring = all.find((r) => r.id === id) ?? null;
+    if (id !== undefined && !recurring) throw new Error('This recurring transaction doesn’t exist. It may have been deleted.');
+    const form = recurringForm({ recurring, receipt, ref, onClose: onDone, onSaved: () => {
+      if (stopped) return;
+      dropGuard();
+      onDone();
+    } });
+    slot.replaceChildren(form);
+    const before = formSnapshot(form);
+    guardChanges(() => formSnapshot(form) !== before);
+    form.querySelector('input')?.focus();
+  }
+
+  open().catch((e) => {
+    if (!stopped) slot.replaceChildren(h('p', { class: 'error', role: 'alert' }, messageOf(e)));
+  });
+  return () => { stopped = true; };
 }
 
 // The form for one definition: `recurring` to change it, or a new one, filled in from `receipt` if
@@ -108,8 +131,8 @@ function recurringForm({ recurring, receipt, ref, onClose, onSaved }: {
   receipt: Receipt | null;
   ref: RefData;
   onClose: () => void;
-  onSaved: () => Promise<void>;
-}): HTMLElement {
+  onSaved: () => void;
+}): HTMLFormElement {
   const locked = recurring?.has_receipts ?? false;
   const receiptKind = KINDS.some(([kind]) => kind === receipt?.kind) ? receipt?.kind : undefined;
   const shop = receipt?.merchant ?? receipt?.store_name_raw ?? '';
@@ -212,7 +235,7 @@ function recurringForm({ recurring, receipt, ref, onClose, onSaved }: {
     try {
       await api(recurring ? `/recurring/${recurring.id}` : '/recurring',
         { method: recurring ? 'PATCH' : 'POST', json: body() });
-      await onSaved();
+      onSaved();
     } catch (e) {
       error.textContent = messageOf(e);
       save.disabled = false;
@@ -223,14 +246,14 @@ function recurringForm({ recurring, receipt, ref, onClose, onSaved }: {
     if (!recurring || !confirm(`Delete “${recurring.name}”? The receipts it already created stay.`)) return;
     try {
       await api(`/recurring/${recurring.id}`, { method: 'DELETE' });
-      await onSaved();
+      onSaved();
     } catch (e) {
       error.textContent = messageOf(e);
     }
   }
 
   return h('form', { class: 'card stack', onsubmit: submit },
-    h('h2', {}, recurring ? 'Change recurring transaction' : 'New recurring transaction'),
+    h('h1', {}, recurring ? 'Change recurring transaction' : 'New recurring transaction'),
     h('div', { class: 'row' }, h('label', {}, 'Name', name), h('label', {}, 'Merchant or payer', merchant)),
     h('div', { class: 'row' }, h('label', {}, 'Kind', kind), directionLabel),
     h('div', { class: 'row' }, h('label', {}, 'Expected amount', amount), h('label', {}, 'Currency', currency)),

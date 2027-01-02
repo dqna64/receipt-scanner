@@ -2,6 +2,7 @@ import { api } from '../api';
 import { centsText, formatMoney, h, messageOf, parseCents } from '../dom';
 import { loadRefData, type RefData } from '../refdata';
 import { isBusy, statusOf } from '../status';
+import { dropGuard, guardChanges, mayDiscard } from '../unsaved';
 import type { Identifier, ImageRef, Item, ItemTarget, Kind, KindRules, Receipt, ScannedItem } from '../types';
 import { openZoom } from './zoom';
 import { uploadAsOne } from '../upload-flow';
@@ -76,6 +77,7 @@ export function reviewView(
       if (stopped) return;
       error.textContent = '';
       if (isBusy(receipt)) {
+        dropGuard();
         body.replaceChildren(busyView(receipt, images));
         timer = setTimeout(load, POLL_MS);
         return;
@@ -100,7 +102,7 @@ export function reviewView(
     picker.addEventListener('change', async () => {
       const files = [...(picker.files ?? [])];
       picker.value = '';
-      if (!files.length) return;
+      if (!files.length || !mayDiscard()) return; // the new scan reloads the form
       try {
         await uploadAsOne(files, { receiptId: id, onProgress: (t) => (note.textContent = t) });
         void load();
@@ -651,13 +653,17 @@ export function reviewView(
 
     async function markReviewed(): Promise<void> {
       await api(`/receipts/${id}`, { method: 'PATCH', json: { reviewed: true } });
+      if (stopped) return;
+      dropGuard();
       onReviewed();
     }
 
     async function merge(targetId: number, sourceId: number): Promise<void> {
       await api(`/receipts/${targetId}/merge-from`, { method: 'POST', json: { source_id: sourceId } });
-      if (targetId === id) await load();
-      else onMerged(targetId);
+      if (targetId === id) return load();
+      if (stopped) return;
+      dropGuard();
+      onMerged(targetId);
     }
 
     async function remove(): Promise<void> {
@@ -665,6 +671,8 @@ export function reviewView(
       setBusy(true, 'Deleting…');
       try {
         await api(`/receipts/${id}`, { method: 'DELETE' });
+        if (stopped) return;
+        dropGuard();
         onDeleted();
       } catch (e) {
         setBusy(false, '');
@@ -673,6 +681,7 @@ export function reviewView(
     }
 
     async function retry(): Promise<void> {
+      if (!mayDiscard()) return;
       try {
         await api(`/receipts/${id}/retry-scan`, { method: 'POST' });
         void load();
@@ -714,6 +723,9 @@ export function reviewView(
     fields.addEventListener('input', renderScanDiff);
     renderFields();
     renderItems();
+    const snapshot = (): string => JSON.stringify([draft, rows.map(({ saved, ...edits }) => edits)]);
+    const before = snapshot();
+    guardChanges(() => snapshot() !== before);
     const state = statusOf(receipt);
     const itemsCard = h('div', { class: 'card stack' },
       h('div', { class: 'line' }, h('h2', {}, 'Items'),
@@ -735,7 +747,7 @@ export function reviewView(
         itemsCard,
         receipt.is_confirmed && receipt.source !== 'recurring' && receipt.kind !== 'refund' &&
           receipt.kind !== 'reimbursement' &&
-          h('a', { class: 'small', href: `#/recurring?from=${id}` }, 'Make this recurring, or pay it off in instalments'),
+          h('a', { class: 'small', href: `#/recurring/new?from=${id}` }, 'Make this recurring, or pay it off in instalments'),
         h('div', { class: 'actions-bar' }, status, ...buttons)));
   }
 

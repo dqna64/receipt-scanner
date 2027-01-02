@@ -1,16 +1,17 @@
 import { api, events } from './api';
+import { dropGuard, mayDiscard } from './unsaved';
 import { historyView } from './views/history';
 import { filtersFrom } from './views/history-filters';
 import { insightsView } from './views/insights';
 import { loginView } from './views/login';
 import { nextPending, pendingCount, queueView } from './views/queue';
 import { quickAddView } from './views/quick-add';
-import { recurringView } from './views/recurring';
+import { recurringFormView, recurringView } from './views/recurring';
 import { reviewView } from './views/review';
 import { settingsView } from './views/settings';
 import { uploadView } from './views/upload';
 
-// Hash router: #/upload, #/add, #/history[?<filters>], #/review, #/receipts/:id[?suggest=:id], #/recurring[?from=:id], #/insights[?<choices>], #/settings, #/login. Each view
+// Hash router: #/upload, #/add, #/history[?<filters>], #/review, #/receipts/:id[?suggest=:id], #/recurring, #/recurring/new[?from=:id], #/recurring/:id, #/insights[?<choices>], #/settings, #/login. Each view
 // renders into #app and may return a cleanup function (views that poll stop).
 type Cleanup = () => void;
 
@@ -35,6 +36,7 @@ const routes = new Map<string, View>([
   ['/upload', upload],
   ['/add', () => quickAddView(app)],
   ['/review', () => queueView(app)],
+  ['/recurring', () => recurringView(app)],
   ['/settings', () => settingsView(app)],
 ]);
 
@@ -54,11 +56,12 @@ function receiptRoute(path: string): (() => Cleanup) | null {
   });
 }
 
-// ?from=:id starts a new recurring transaction from that receipt.
+// ?from=:id fills in a new recurring transaction from that receipt.
 function recurringRoute(path: string): View | null {
-  const match = /^\/recurring(?:\?from=(\d+))?$/.exec(path);
+  const match = /^\/recurring\/(?:(\d+)|new(?:\?from=(\d+))?)$/.exec(path);
   if (!match) return null;
-  return () => recurringView(app, match[1] === undefined ? {} : { from: Number(match[1]) });
+  const idOf = (text: string | undefined): number | undefined => (text === undefined ? undefined : Number(text));
+  return () => recurringFormView(app, { id: idOf(match[1]), from: idOf(match[2]), onDone: () => go('/recurring') });
 }
 
 // The filters are in the address, so that Back from a receipt returns to the same list.
@@ -82,14 +85,43 @@ function go(path: string): void {
   else location.hash = path;
 }
 
+// Each history entry carries its position in `history.state`, so that leaving a view can be undone
+// whether the user went back, forward or to a new address.
+const positionOf = (state: unknown): number | null => {
+  const position = (state as { position?: unknown } | null)?.position;
+  return typeof position === 'number' ? position : null;
+};
+let position = positionOf(history.state) ?? 0;
+history.replaceState({ position }, '');
+let isReturning = false;
+
+// The address has already changed when this runs, so staying means going back to the old one.
+function onAddressChange(): void {
+  if (isReturning) {
+    isReturning = false;
+    return;
+  }
+  const next = positionOf(history.state) ?? position + 1;
+  if (next !== position && !mayDiscard()) {
+    isReturning = true;
+    history.go(position - next);
+    return;
+  }
+  position = next;
+  history.replaceState({ position }, '');
+  route();
+}
+
 function route(): void {
+  dropGuard();
   cleanup?.();
   const path = location.hash.slice(1) || '/upload';
   const view = receiptRoute(path) ?? recurringRoute(path) ?? historyRoute(path) ?? insightsRoute(path) ?? routes.get(path) ?? upload;
   topbar.hidden = path === '/login';
   app.classList.toggle('wide', path.startsWith('/receipts/'));
   for (const link of topbar.querySelectorAll('a')) {
-    link.classList.toggle('active', link.getAttribute('href') === `#${path.split('?')[0]}`);
+    const target = link.getAttribute('href')?.slice(1);
+    link.classList.toggle('active', path.split('?')[0] === target || path.startsWith(`${target}/`));
   }
   cleanup = view() || null;
   if (path !== '/login') {
@@ -98,13 +130,16 @@ function route(): void {
 }
 
 events.addEventListener('unauthorized', () => {
+  dropGuard(); // nothing can be saved until the user logs in again
   if (location.hash !== '#/login') go('/login');
 });
 
 byId('logout').addEventListener('click', async () => {
+  if (!mayDiscard()) return;
+  dropGuard();
   await api('/auth/logout', { method: 'POST' }).catch(() => {});
   go('/login');
 });
 
-window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', onAddressChange);
 route();

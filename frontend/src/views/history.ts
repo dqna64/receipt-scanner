@@ -43,7 +43,7 @@ export function historyView(container: HTMLElement,
   function applyFilters(next: Filters): void {
     filters = next;
     const query = new URLSearchParams(next).toString();
-    history.replaceState(null, '', `#/history${query ? `?${query}` : ''}`); // no hashchange, so the view stays
+    history.replaceState(history.state, '', `#/history${query ? `?${query}` : ''}`); // no hashchange, so the view stays
     void load(0);
   }
 
